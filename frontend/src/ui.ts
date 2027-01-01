@@ -35,24 +35,6 @@ export interface ScrollButtonsHandle {
   sync: () => void;
 }
 
-export interface RangeSliderOptions {
-  min: number;
-  max: number;
-  step?: number;
-  value: number;
-  ariaLabel?: string;
-  disabled?: boolean;
-  ticks?: number;
-  onInput?: (value: number, ev: Event) => void;
-  onChange?: (value: number, ev: Event) => void;
-}
-
-export interface RangeSliderHandle {
-  wrap: HTMLSpanElement;
-  input: HTMLInputElement;
-  sync: (val: number, nextMin?: number, nextMax?: number, nextDisabled?: boolean) => void;
-}
-
 export function freeScroll(
   el: ScrollElement,
   { skip }: { skip?: (ev: PointerEvent) => boolean } = {},
@@ -475,79 +457,4 @@ export function scrollingAncestor(el: Element | null): Element | null {
 export function navigateHa(path: string): void {
   history.pushState(null, "", path);
   window.dispatchEvent(new CustomEvent("location-changed"));
-}
-
-export function makeRangeSlider({
-  min,
-  max,
-  step = 1,
-  value,
-  ariaLabel = "",
-  disabled = false,
-  ticks = 0,
-  onInput,
-  onChange,
-}: RangeSliderOptions): RangeSliderHandle {
-  const fill = mk("span", { className: "rng-fill" });
-  const tickEls: HTMLSpanElement[] = [];
-  const trackKids: HTMLElement[] = [fill];
-  if (ticks >= 2) {
-    const ticksWrap = mk("span", { className: "rng-ticks" });
-    for (let i = 0; i < ticks; i++) {
-      const dot = mk("span", { className: "rng-tick" });
-      if (dot.style) dot.style.left = `${(i / (ticks - 1)) * 100}%`;
-      dot.setAttribute("data-step", String(i + 1));
-      tickEls.push(dot);
-      ticksWrap.append(dot);
-    }
-    trackKids.push(ticksWrap);
-  }
-  const track = mk("span", { className: "rng-track" }, ...trackKids);
-  track.setAttribute("aria-hidden", "true");
-  const wrap = mk("span", { className: ticks >= 2 ? "rng stepped" : "rng" }, track);
-  const sync = (
-    val: number,
-    nextMin = Number(input.min),
-    nextMax = Number(input.max),
-    nextDisabled = input.disabled,
-  ): void => {
-    const span = nextMax - nextMin;
-    const frac = span > 0 ? Math.max(0, Math.min(1, (Number(val) - nextMin) / span)) : 0;
-    wrap.style?.setProperty?.("--frac", String(frac));
-    wrap.setAttribute("data-empty", String(span <= 0 || frac <= 0));
-    wrap.setAttribute("data-full", String(span > 0 && frac >= 1));
-    wrap.setAttribute("data-disabled", String(Boolean(nextDisabled)));
-    if (tickEls.length) {
-      const activeIdx = Math.round(frac * (tickEls.length - 1));
-      tickEls.forEach((dot, i) => {
-        dot.setAttribute("data-passed", String(i < activeIdx));
-        dot.setAttribute("data-current", String(i === activeIdx));
-      });
-    }
-  };
-  const input = mk("input", {
-    type: "range",
-    min: String(min),
-    max: String(max),
-    step: String(step),
-    value: String(value),
-    ...(ariaLabel ? { ariaLabel } : {}),
-    ...(disabled ? { disabled: true } : {}),
-    oninput: (e: Event) => {
-      const v = Number((e.target as HTMLInputElement).value);
-      sync(v);
-      onInput?.(v, e);
-    },
-    ...(onChange ? {
-      onchange: (e: Event) => {
-        const v = Number((e.target as HTMLInputElement).value);
-        sync(v);
-        onChange(v, e);
-      },
-    } : {}),
-  });
-  if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
-  wrap.append(input);
-  sync(value, min, max, disabled);
-  return { wrap, input, sync };
 }

@@ -27,7 +27,7 @@ const result = await esbuild.build({
   format: "iife",
   platform: "browser",
   target: ["es2022"],
-  minify: false,
+  minify: true,
   charset: "utf8",
   legalComments: "inline",
   conditions: ["production"],

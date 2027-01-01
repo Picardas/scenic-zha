@@ -1,8 +1,20 @@
-import { LitElement, css, html, nothing, type CSSResultGroup, type PropertyDeclarations, type PropertyValues, type TemplateResult } from "lit";
+import {
+  LitElement,
+  css,
+  html,
+  nothing,
+  type CSSResultGroup,
+  type PropertyDeclarations,
+  type PropertyValues,
+  type TemplateResult,
+} from "lit";
+import { keyed } from "lit/directives/keyed.js";
+import { ref } from "lit/directives/ref.js";
+import { repeat } from "lit/directives/repeat.js";
 import { ScenicZhaCard } from "./base-card.ts";
-import { CARD_RETRY_S, mk } from "./constants.ts";
+import { CARD_RETRY_S } from "./constants.ts";
 import { t } from "./i18n.ts";
-import { makeEditRow, watchRoomEntities, type RoomWatchHost } from "./room.ts";
+import { renderEditRow, watchRoomEntities, type RoomWatchHost } from "./room.ts";
 import { closeAllSheets } from "./sheet.ts";
 import { openPickers, openRoutineSheets, openSheets, shared } from "./state.ts";
 import {
@@ -28,14 +40,11 @@ import type {
   HomeAssistant,
   LightBarConfig,
   LightCardConfig,
-  RoomCardConfig,
   SharedCard,
   ZoneEntry,
 } from "./types.ts";
 import {
   applyEntityOrder,
-  keepFocus,
-  makeEditPenButton,
   navigateHa,
   scrollingAncestor,
   sortable,
@@ -49,13 +58,7 @@ type ChildCard = HTMLElement & {
   refreshShared?(): void;
 };
 
-interface AppElements {
-  note: HTMLDivElement;
-  app: HTMLDivElement;
-  left: HTMLDivElement;
-  right: HTMLDivElement;
-  col: HTMLDivElement;
-}
+type NoteKind = "starting" | "not_set_up" | "no_rooms" | null;
 
 interface SwipeState {
   x: number;
@@ -76,6 +79,17 @@ interface HaFormElement extends HTMLElement {
 }
 
 class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, RetryableCard {
+  static override properties: PropertyDeclarations = {
+    _setup: { state: true },
+    _order: { state: true },
+    _houses: { state: true },
+    _editing: { state: true },
+    _cur: { state: true },
+    _two: { state: true },
+    _noteKind: { state: true },
+    _sortGen: { state: true },
+  };
+
   static override styles: CSSResultGroup = [
     css`
       :host { display: block; }
@@ -110,20 +124,21 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     `,
   ];
 
+  declare _setup: ConfigPayload | null;
+  declare _order: ZoneEntry[];
+  declare _houses: number;
+  declare _editing: boolean;
+  declare _cur: { kind: "room"; id: string } | null;
+  declare _two: boolean | undefined;
+  declare _noteKind: NoteKind;
+  declare _sortGen: number;
+
   _retryTimer: ReturnType<typeof setTimeout> | null;
   _overviewSorter: SortableHandle | null;
   _tries: number;
   _token: object | null;
-  _setup: ConfigPayload | null;
   _built: string | null;
   _shown: string | null | undefined;
-  _cur: { kind: "room"; id: string } | null;
-  _tiles: ChildCard[];
-  _order: ZoneEntry[];
-  _houses: number;
-  _editing: boolean;
-  _detail: ChildCard | null;
-  _two: boolean | undefined;
   _ro: ResizeObserver | null;
   _roomsAreasRef: Record<string, HassArea | undefined> | null;
   _roomsStateTracker: { _seen: (HassState | undefined)[] | null } | null;
@@ -131,24 +146,32 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
   _overviewScroll: number | null;
   _scrollTarget: Element | null;
   _swipe: SwipeState | null;
-  _el: AppElements | null;
+  private _left: HTMLDivElement | null;
+  private _right: HTMLDivElement | null;
+  private _roomsListEl: HTMLDivElement | null;
+  private _roomTileCfgs: Map<string, Record<string, unknown>>;
+  private _detailCfgKey: string | null;
+  private _detailCfg: Record<string, unknown> | null;
+  private _appliedCfg: WeakMap<HTMLElement, unknown>;
+  private _pendingFocusPen: boolean;
+  private _pendingFocusRoomId: string | null;
 
   constructor() {
     super();
+    this._setup = null;
+    this._order = [];
+    this._houses = 0;
+    this._editing = false;
+    this._cur = null;
+    this._two = undefined;
+    this._noteKind = null;
+    this._sortGen = 0;
     this._retryTimer = null;
     this._overviewSorter = null;
     this._tries = 0;
     this._token = null;
-    this._setup = null;
     this._built = null;
     this._shown = undefined;
-    this._cur = null;
-    this._tiles = [];
-    this._order = [];
-    this._houses = 0;
-    this._editing = false;
-    this._detail = null;
-    this._two = undefined;
     this._ro = null;
     this._roomsAreasRef = null;
     this._roomsStateTracker = { _seen: null };
@@ -156,7 +179,15 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     this._overviewScroll = null;
     this._scrollTarget = null;
     this._swipe = null;
-    this._el = null;
+    this._left = null;
+    this._right = null;
+    this._roomsListEl = null;
+    this._roomTileCfgs = new Map();
+    this._detailCfgKey = null;
+    this._detailCfg = null;
+    this._appliedCfg = new WeakMap();
+    this._pendingFocusPen = false;
+    this._pendingFocusRoomId = null;
   }
 
   private _resetState(): void {
@@ -164,17 +195,23 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     this._retryTimer = null;
     this._overviewSorter?.destroy();
     this._overviewSorter = null;
+    this._roomsListEl = null;
     this._tries = 0;
     this._token = null;
     this._setup = null;
     this._built = null;
     this._shown = undefined;
     this._cur = null;
-    this._tiles = [];
     this._order = [];
     this._houses = 0;
     this._editing = false;
-    this._detail = null;
+    this._noteKind = null;
+    this._roomTileCfgs.clear();
+    this._detailCfgKey = null;
+    this._detailCfg = null;
+    this._appliedCfg = new WeakMap();
+    this._pendingFocusPen = false;
+    this._pendingFocusRoomId = null;
     this._roomsAreasRef = null;
     this._roomsStateTracker = { _seen: null };
     this._roomsWatchIds = null;
@@ -185,68 +222,85 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
 
   override setConfig(config: Record<string, unknown>): void {
     super.setConfig(config);
-    if (this._el) {
+    if (this.hasUpdated) {
       this._resetState();
       if (this._hass) void this._load();
     }
   }
 
-  protected override shouldUpdate(): boolean {
-    return !this.hasUpdated;
-  }
-
-  protected override render(): TemplateResult {
-    return html`<div class="note" hidden></div><div class="app" hidden><div class="left"></div><div class="right"><div class="col"></div></div></div>`;
-  }
-
   protected override firstUpdated(_changed: PropertyValues): void {
-    const $ = <T extends HTMLElement>(sel: string): T => this.renderRoot.querySelector<T>(sel) as T;
-    const el: AppElements = {
-      note: $(".note"),
-      app: $(".app"),
-      left: $(".left"),
-      right: $(".right"),
-      col: $(".col"),
-    };
-    this._el = el;
-    el.app.addEventListener("scenic-zha-open", (ev: Event) => {
+    const appEl = this.renderRoot.querySelector<HTMLDivElement>(".app");
+    const colEl = this.renderRoot.querySelector<HTMLDivElement>(".col");
+    this._left = this.renderRoot.querySelector<HTMLDivElement>(".left");
+    this._right = this.renderRoot.querySelector<HTMLDivElement>(".right");
+    appEl?.addEventListener("scenic-zha-open", (ev: Event) => {
       ev.preventDefault();
       const detail = (ev as CustomEvent<{ id?: string | number }>).detail;
       if (detail?.id != null) this._open(String(detail.id));
     });
-    el.col.addEventListener("scenic-zha-back", (ev: Event) => {
+    colEl?.addEventListener("scenic-zha-back", (ev: Event) => {
       ev.stopPropagation();
       this._back();
     });
     // Touch events, not pointer events: a browser cancels the pointer when it
     // starts scrolling, but a touch still ends with touchend.
-    el.right.addEventListener("touchstart", this._swipeStart, { passive: true });
-    el.right.addEventListener("touchend", this._swipeEnd, { passive: true });
-    el.right.addEventListener("touchcancel", () => { this._swipe = null; }, { passive: true });
+    this._right?.addEventListener("touchstart", this._swipeStart, { passive: true });
+    this._right?.addEventListener("touchend", this._swipeEnd, { passive: true });
+    this._right?.addEventListener("touchcancel", () => { this._swipe = null; }, { passive: true });
     if (this._hass && this._config) void this._load();
   }
 
-  protected override _onHass(hass: HomeAssistant | null, prev: HomeAssistant | null): void {
-    if (!prev && hass && this._config && this._el) void this._load();
-    for (const child of [...(this._tiles || []), this._detail]) {
-      if (child) child.hass = hass;
+  protected override updated(_changed: PropertyValues): void {
+    this._overviewSorter?.sync();
+    if (this._pendingFocusPen) {
+      this._pendingFocusPen = false;
+      this._left?.querySelector<HTMLElement>(".head .pen")?.focus();
     }
+    if (this._pendingFocusRoomId && this._roomsListEl) {
+      const id = this._pendingFocusRoomId;
+      this._pendingFocusRoomId = null;
+      const match = [...this._roomsListEl.children].find(
+        (node): node is HTMLElement => (node as HTMLElement).dataset?.id === id,
+      );
+      match?.focus();
+    }
+    if (this._setup) {
+      const cur = this._current();
+      const detailKey = cur ? `room:${cur.id}:${Boolean(this._two)}` : null;
+      if (detailKey !== this._shown) {
+        this._shown = detailKey;
+        if (this._right) this._right.scrollTop = 0;
+        if (cur) {
+          if (!this._two) {
+            const scroller = this._scrollTarget || scrollingAncestor(this._right);
+            if (scroller) scroller.scrollTop = 0;
+          }
+        } else if (!this._two && this._overviewScroll != null) {
+          const top = this._overviewScroll;
+          const scroller = this._scrollTarget || scrollingAncestor(this._left);
+          this._overviewScroll = null;
+          const restore = (): void => { if (scroller) scroller.scrollTop = top; };
+          restore();
+          if (typeof requestAnimationFrame === "function") requestAnimationFrame(restore);
+        }
+      }
+    }
+  }
+
+  protected override _onHass(hass: HomeAssistant | null, prev: HomeAssistant | null): void {
+    if (!prev && hass && this._config && this.hasUpdated) void this._load();
+    for (const tile of this.renderRoot?.querySelectorAll<ChildCard>("scenic-zha-room-tile") ?? []) {
+      tile.hass = hass;
+    }
+    const detail = this.renderRoot?.querySelector<ChildCard>("scenic-zha-room");
+    if (detail) detail.hass = hass;
     if (hass) {
       for (const picker of openPickers) picker.setHass(hass);
       for (const routine of openRoutineSheets) routine.hass = hass;
     }
     this._maybeCheckRooms(hass);
-    if (prev && hass && (hass.language !== prev.language || hass.locale?.language !== prev.locale?.language) && this._el) {
-      if (this._setup) {
-        if (!(this._setup.zones || []).length) this._build();
-        this._renderOverview();
-      } else if (!this._el.note.hidden) {
-        const starting = hass.config?.state !== "RUNNING";
-        this._note(
-          t(starting ? "app_starting" : "app_not_set_up", hass),
-          starting ? [] : [[t("app_open_integration", hass), "/config/integrations/integration/scenic_zha"]],
-        );
-      }
+    if (prev && hass && (hass.language !== prev.language || hass.locale?.language !== prev.locale?.language)) {
+      this.requestUpdate();
     }
   }
 
@@ -266,10 +320,9 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
 
   _editEsc = (ev: KeyboardEvent): void => {
     if (ev.key === "Escape" && this._editing && !openSheets.size) {
-      const hadFocus = Boolean(this._el?.left?.contains(this.shadowRoot?.activeElement ?? null));
+      const hadFocus = Boolean(this._left?.contains(this.shadowRoot?.activeElement ?? null));
       this._editing = false;
-      this._renderOverview();
-      if (hadFocus) this._el?.left.querySelector<HTMLElement>(".head .pen")?.focus();
+      if (hadFocus) this._pendingFocusPen = true;
     }
   };
 
@@ -280,12 +333,11 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
       const two = this.clientWidth >= 870;
       if (two === this._two) return;
       this._two = two;
-      this._show();
     });
     this._ro.observe(this);
     window.addEventListener("popstate", this._pop);
     window.addEventListener("keydown", this._editEsc);
-    if (!this._el || !this._hass || !this._config) return;
+    if (!this.hasUpdated || !this._hass || !this._config) return;
     if (this._setup) watchShared(this._hass, this);
     else if (!this._token) void this._load();
   }
@@ -297,27 +349,12 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     this._token = null;
     this._overviewSorter?.destroy();
     this._overviewSorter = null;
+    this._roomsListEl = null;
     closeAllSheets();
     unwatchShared(this);
     this._ro?.disconnect();
     window.removeEventListener("popstate", this._pop);
     window.removeEventListener("keydown", this._editEsc);
-  }
-
-  _note(text = "", links: ReadonlyArray<readonly [string, string]> = []): void {
-    if (!this._el) return;
-    const nodes: HTMLElement[] = [];
-    if (text) nodes.push(mk("div", { textContent: text }));
-    if (links.length) {
-      nodes.push(mk("div", { className: "note-links" }, ...links.map(([label, path]) => {
-        const a = mk("a", { href: path, textContent: label });
-        a.addEventListener("click", (ev: MouseEvent) => { ev.preventDefault(); navigateHa(path); });
-        return a;
-      })));
-    }
-    this._el.note.replaceChildren(...nodes);
-    this._el.note.hidden = !text;
-    this._el.app.hidden = Boolean(text);
   }
 
   _load(): Promise<void> {
@@ -331,17 +368,14 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
       this._build();
       return true;
     }, () => {
-      const starting = this._hass?.config?.state !== "RUNNING";
-      this._note(
-        t(starting ? "app_starting" : "app_not_set_up", this._hass),
-        starting ? [] : [[t("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"]],
-      );
+      this._noteKind = this._hass?.config?.state !== "RUNNING" ? "starting" : "not_set_up";
     });
   }
 
   // Rooms are found automatically: when they change, checkRooms loads a fresh setup.
   _sharedChanged(): void {
     if (!this._setup) return;
+    if (this._overviewSorter?.isDragging()) return;
     if (lastSetup && lastSetup !== this._setup) {
       this._setup = lastSetup;
       this._built = null;
@@ -349,19 +383,15 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
       this._roomsStateTracker = { _seen: null };
     } else if (!shared.data) return;
     this._build();
-    for (const tile of this._tiles || []) tile.refreshShared?.();
+    for (const tile of this.renderRoot?.querySelectorAll<ChildCard>("scenic-zha-room-tile") ?? []) {
+      tile.refreshShared?.();
+    }
   }
 
   _build(): void {
     if (!this._setup) return;
     const zones = this._setup.zones || [];
-    this._note(
-      zones.length ? "" : t("app_no_rooms", this._hass),
-      zones.length ? [] : [
-        [t("app_configure_zha_groups", this._hass), "/config/zha/groups"],
-        [t("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"],
-      ],
-    );
+    this._noteKind = zones.length ? null : "no_rooms";
     const rooms = applyEntityOrder(defaultRoomOrder(zones), shared.data?.room_order, (z) => String(z.zone_id));
     const houses = zones.filter((z) => z.umbrella);
     const ordered = [...houses, ...rooms];
@@ -370,86 +400,84 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     if (key === this._built) return;
     this._built = key;
     const counts = areaCounts(zones);
-    this._tiles = ordered.map((zone) => {
-      const tile = document.createElement("scenic-zha-room-tile") as ChildCard;
-      tile.toggleAttribute("house", Boolean(zone.umbrella));
-      tile.setConfig(zoneHead(zone, zoneDisplay(zone, counts), zones) as unknown as Record<string, unknown>);
-      if (this._hass) tile.hass = this._hass;
-      return tile;
-    });
+    this._roomTileCfgs.clear();
+    for (const zone of ordered) {
+      const zid = String(zone.zone_id);
+      this._roomTileCfgs.set(zid, zoneHead(zone, zoneDisplay(zone, counts), zones) as unknown as Record<string, unknown>);
+    }
+    this._appliedCfg = new WeakMap();
     this._order = ordered;
-    this._renderOverview(houses.length);
-    this._show();
+    this._houses = houses.length;
   }
 
   _isAdmin(): boolean {
     return Boolean(this._hass?.user?.is_admin);
   }
 
-  // Whole House first, then the Rooms heading (an admin gets inline Edit/Done) and the
-  // rooms; every tile is one full-width row. Edit swaps in flat grip tiles so rooms
-  // drag by their handle.
-  _renderOverview(houseCount = this._houses): void {
-    if (!this._el) return;
-    const leftEl = this._el.left;
-    this._houses = houseCount;
-    const admin = this._isAdmin();
-    const editing = admin && this._editing;
-    let tiles: HTMLElement[] = this._tiles;
-    if (editing) {
-      tiles = this._tiles.map((tile, i) => {
-        const cfg = tile._config as LightBarConfig | null | undefined;
-        return makeEditRow({
-          id: this._order[i].zone_id,
-          icon: cfg?.icon || "mdi:lightbulb-group",
-          name: cfg?.name || "",
-          handleTitle: t("room_drag_to_reorder", this._hass),
-          lang: this._hass,
-          withHandle: i >= houseCount,
-          focusable: i >= houseCount,
-        });
-      });
+  private _applyCardConfig(el: Element | undefined, cfg: Record<string, unknown> | null): void {
+    if (!el || !cfg) return;
+    const card = el as ChildCard;
+    if (this._appliedCfg.get(card) !== cfg) {
+      this._appliedCfg.set(card, cfg);
+      card.setConfig(cfg);
+      if (this._hass) card.hass = this._hass;
     }
-    this._overviewSorter?.destroy();
-    this._overviewSorter = null;
-    const rooms = mk("div", { className: "rooms" }, ...tiles.slice(houseCount));
-    if (editing) {
-      this._overviewSorter = sortable(rooms, () => [...rooms.children] as HTMLElement[], () => this._editing, (ids: string[]) => {
-        if (!this._hass) return;
-        const order = [...this._order.slice(0, houseCount).map((z) => String(z.zone_id)), ...ids];
-        changeShared(this._hass, { type: "set_room_order", order }, (data) => { data.room_order = order; });
-      }, { handle: ".handle" });
-      this._overviewSorter.sync();
-    }
-    const head = mk("div", { className: "head" }, mk("h2", { textContent: t("app_rooms", this._hass) }));
-    if (admin) {
-      const penBtn = makeEditPenButton(editing, {
-        editLabel: t("app_edit_order", this._hass),
-        doneLabel: t("app_done_editing_order", this._hass),
-        lang: this._hass,
-      });
-      penBtn.addEventListener("click", () => {
-        const hadFocus = this.shadowRoot?.activeElement === penBtn;
-        this._toggleEdit();
-        if (hadFocus) leftEl.querySelector<HTMLElement>(".head .pen")?.focus();
-      });
-      head.append(penBtn);
-    }
-    // A room moved with the arrow keys re-renders the list: its new row keeps the focus.
-    keepFocus(this, editing, ".left > .rooms", () => {
-      leftEl.replaceChildren(
-        ...(houseCount ? [mk("div", { className: "house" }, ...tiles.slice(0, houseCount))] : []),
-        head,
-        rooms,
-      );
-      return rooms;
-    });
   }
 
-  _toggleEdit(): void {
-    this._editing = !this._editing;
-    this._renderOverview();
+  private _getDetailCfg(cur: { kind: "room"; id: string }): Record<string, unknown> {
+    const key = `${cur.id}:${Boolean(this._two)}`;
+    if (this._detailCfgKey === key && this._detailCfg) return this._detailCfg;
+    const cfg: Record<string, unknown> = {
+      type: "custom:scenic-zha-room",
+      zone_id: cur.id,
+      back: !this._two,
+    };
+    this._detailCfgKey = key;
+    this._detailCfg = cfg;
+    return cfg;
   }
+
+  private _bindRoomsList = (el: Element | undefined): void => {
+    const list = (el as HTMLDivElement | undefined) ?? null;
+    if (list === this._roomsListEl) return;
+    this._overviewSorter?.destroy();
+    this._overviewSorter = null;
+    this._roomsListEl = list;
+    if (!list) return;
+    this._overviewSorter = sortable(
+      list,
+      () => [...list.children] as HTMLElement[],
+      () => Boolean(this._isAdmin() && this._editing),
+      (ids: string[]) => {
+        const active = this.shadowRoot?.activeElement;
+        const focusedId =
+          this._editing && active && list.contains(active)
+            ? active.closest?.<HTMLElement>("[data-id]")?.dataset.id ?? null
+            : null;
+        if (focusedId) this._pendingFocusRoomId = focusedId;
+        if (this._hass) {
+          const order = [...this._order.slice(0, this._houses).map((z) => String(z.zone_id)), ...ids];
+          changeShared(this._hass, { type: "set_room_order", order }, (data) => {
+            data.room_order = order;
+          });
+        }
+        this._sortGen += 1;
+      },
+      {
+        handle: ".handle",
+        onDrop: () => {
+          this._sortGen += 1;
+        },
+      },
+    );
+    this._overviewSorter.sync();
+  };
+
+  private _onPenClick = (ev: MouseEvent): void => {
+    const hadFocus = this.shadowRoot?.activeElement === ev.currentTarget;
+    this._editing = !this._editing;
+    if (hadFocus) this._pendingFocusPen = true;
+  };
 
   // What the right pane (or the phone's full screen) shows: the opened
   // page, or on desktop the first room until another is picked.
@@ -458,57 +486,9 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     return this._cur || (this._two && first ? { kind: "room", id: String(first.zone_id) } : null);
   }
 
-  // The open room's tile gets the outline, on desktop.
-  _mark(): void {
-    const cur = this._two && this._current();
-    for (const tile of this._tiles) {
-      const cfg = tile._config as LightBarConfig | null | undefined;
-      tile.toggleAttribute("sel", Boolean(cur && cur.id === cfg?.zone_id));
-    }
-  }
-
-  _show(): void {
-    if (!this._setup || !this._el) return;
-    const { app, left, right, col } = this._el;
-    const cur = this._current();
-    app.classList.toggle("two", Boolean(this._two));
-    left.hidden = !this._two && Boolean(this._cur);
-    right.hidden = !this._two && !this._cur;
-    this._mark();
-    const key = cur ? `room:${cur.id}:${Boolean(this._two)}` : null;
-    if (key === this._shown) return;
-    this._shown = key;
-    this._detail = null;
-    col.replaceChildren();
-    right.scrollTop = 0;
-    if (cur) {
-      const page = document.createElement("scenic-zha-room") as ChildCard;
-      const roomCfg: RoomCardConfig = {
-        type: "custom:scenic-zha-room",
-        zone_id: cur.id,
-        back: !this._two,
-      };
-      page.setConfig(roomCfg as unknown as Record<string, unknown>);
-      if (this._hass) page.hass = this._hass;
-      col.append(page);
-      this._detail = page;
-      if (!this._two) {
-        const scroller = this._scrollTarget || scrollingAncestor(right);
-        if (scroller) scroller.scrollTop = 0;
-      }
-    } else if (!this._two && this._overviewScroll != null) {
-      const top = this._overviewScroll;
-      const scroller = this._scrollTarget || scrollingAncestor(left);
-      this._overviewScroll = null;
-      const restore = (): void => { if (scroller) scroller.scrollTop = top; };
-      restore();
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(restore);
-    }
-  }
-
   // On a phone the room page gets its own history entry, so the system back gesture returns to the overview.
   _open(id: string): void {
-    if (!this._two && this._el) {
+    if (!this._two) {
       const prevState = history.state && typeof history.state === "object" ? history.state as Record<string, unknown> : {};
       const nextState = {
         ...prevState,
@@ -516,7 +496,7 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
         room: String(id),
       };
       if (!this._cur) {
-        const scroller = scrollingAncestor(this._el.left);
+        const scroller = scrollingAncestor(this._left);
         this._scrollTarget = scroller;
         this._overviewScroll = scroller ? scroller.scrollTop : (window.scrollY || 0);
         history.pushState(nextState, "");
@@ -525,7 +505,6 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
       }
     }
     this._cur = { kind: "room", id: String(id) };
-    this._show();
   }
 
   _back(): void {
@@ -535,7 +514,6 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
       return;
     }
     this._cur = null;
-    this._show();
   }
 
   // A one-finger swipe to the right presses the page's visible back arrow. It
@@ -550,17 +528,18 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     if (path.some((n) => Boolean((n as { matches?: (s: string) => boolean } | null)?.matches?.(skip)))) return;
     const strip = path.find((n) => Boolean((n as { matches?: (s: string) => boolean } | null)?.matches?.(".strip"))) as HTMLElement | undefined;
     if (strip && strip.scrollLeft > 0) return;
-    const t = ev.touches[0];
-    this._swipe = { x: t.clientX, y: t.clientY, t: ev.timeStamp };
+    const touch = ev.touches[0];
+    this._swipe = { x: touch.clientX, y: touch.clientY, t: ev.timeStamp };
   };
 
   _swipeEnd = (ev: TouchEvent): void => {
     const s = this._swipe;
     this._swipe = null;
-    const t = ev.changedTouches[0];
-    if (!s || !t || ev.touches.length || !this._el) return;
-    const dx = t.clientX - s.x;
-    if (dx < 72 || Math.abs(t.clientY - s.y) > dx / 2 || ev.timeStamp - s.t > 600) return;
+    const touch = ev.changedTouches[0];
+    const col = this.renderRoot?.querySelector<HTMLElement>(".col");
+    if (!s || !touch || ev.touches.length || !col) return;
+    const dx = touch.clientX - s.x;
+    if (dx < 72 || Math.abs(touch.clientY - s.y) > dx / 2 || ev.timeStamp - s.t > 600) return;
     // The first back arrow that is shown (a hidden one has no box).
     const find = (root: ParentNode): HTMLElement | null => {
       for (const node of root.querySelectorAll<HTMLElement>("*")) {
@@ -573,7 +552,7 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
       }
       return null;
     };
-    find(this._el.col)?.click();
+    find(col)?.click();
   };
 
   // Handle Room -> Overview back navigation and close open sheets.
@@ -583,32 +562,171 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     if (st?.scenicZha) {
       if (st.room != null && (!this._cur || this._cur.kind !== "room" || this._cur.id !== String(st.room))) {
         this._cur = { kind: "room", id: String(st.room) };
-        this._show();
       }
       return;
     }
     if (!this._cur) return;
     this._cur = null;
-    this._show();
   };
+
+  private _renderNote(): TemplateResult {
+    const kind = this._noteKind;
+    if (!kind) return html`<div class="note" hidden></div>`;
+    const text = kind === "starting"
+      ? t("app_starting", this._hass)
+      : kind === "not_set_up"
+        ? t("app_not_set_up", this._hass)
+        : t("app_no_rooms", this._hass);
+    const links: ReadonlyArray<readonly [string, string]> = kind === "starting"
+      ? []
+      : kind === "not_set_up"
+        ? [[t("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"]]
+        : [
+            [t("app_configure_zha_groups", this._hass), "/config/zha/groups"],
+            [t("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"],
+          ];
+    return html`
+      <div class="note">
+        <div>${text}</div>
+        ${links.length
+          ? html`<div class="note-links">
+              ${links.map(
+                ([label, path]) => html`<a
+                  href=${path}
+                  @click=${(ev: MouseEvent) => {
+                    ev.preventDefault();
+                    navigateHa(path);
+                  }}
+                >${label}</a>`,
+              )}
+            </div>`
+          : nothing}
+      </div>
+    `;
+  }
+
+  private _renderOverviewTile(zone: ZoneEntry, editing: boolean, withHandle: boolean, selId: string | null): TemplateResult {
+    const zid = String(zone.zone_id);
+    const cfg = this._roomTileCfgs.get(zid) ?? null;
+    if (editing) {
+      const barCfg = cfg as LightBarConfig | null;
+      return renderEditRow({
+        id: zone.zone_id,
+        icon: barCfg?.icon || "mdi:lightbulb-group",
+        name: barCfg?.name || "",
+        handleTitle: t("room_drag_to_reorder", this._hass),
+        lang: this._hass,
+        withHandle,
+        focusable: withHandle,
+      });
+    }
+    return html`<scenic-zha-room-tile
+      ?house=${Boolean(zone.umbrella)}
+      ?sel=${Boolean(selId && selId === zid)}
+      ${ref((el) => this._applyCardConfig(el, cfg))}
+    ></scenic-zha-room-tile>`;
+  }
+
+  protected override render(): TemplateResult {
+    const note = this._noteKind;
+    const setup = this._setup;
+    const admin = this._isAdmin();
+    const editing = admin && this._editing;
+    const cur = setup ? this._current() : null;
+    const selId = this._two && cur ? cur.id : null;
+    const houses = this._order.slice(0, this._houses);
+    const rooms = this._order.slice(this._houses);
+    const penLabel = t(editing ? "app_done_editing_order" : "app_edit_order", this._hass);
+
+    return html`
+      ${this._renderNote()}
+      <div class=${this._two ? "app two" : "app"} ?hidden=${Boolean(note)}>
+        <div class="left" ?hidden=${!this._two && Boolean(this._cur)}>
+          ${setup
+            ? html`
+                ${houses.length
+                  ? html`<div class="house">
+                      ${repeat(
+                        houses,
+                        (zone) => String(zone.zone_id),
+                        (zone) => this._renderOverviewTile(zone, editing, false, selId),
+                      )}
+                    </div>`
+                  : nothing}
+                <div class="head">
+                  <h2>${t("app_rooms", this._hass)}</h2>
+                  ${admin
+                    ? html`<button
+                        type="button"
+                        class=${editing ? "pen done" : "pen"}
+                        title=${penLabel}
+                        aria-label=${penLabel}
+                        @click=${this._onPenClick}
+                      >
+                        ${editing ? penLabel : html`<ha-icon icon="mdi:pencil"></ha-icon>`}
+                      </button>`
+                    : nothing}
+                </div>
+                <div class="rooms" ${ref(this._bindRoomsList)}>
+                  ${keyed(
+                    this._sortGen,
+                    repeat(
+                      rooms,
+                      (zone) => String(zone.zone_id),
+                      (zone) => this._renderOverviewTile(zone, editing, true, selId),
+                    ),
+                  )}
+                </div>
+              `
+            : nothing}
+        </div>
+        <div class="right" ?hidden=${!this._two && !this._cur}>
+          <div class="col">
+            ${cur
+              ? keyed(
+                  `${cur.id}:${Boolean(this._two)}`,
+                  html`<scenic-zha-room
+                    ${ref((el) => this._applyCardConfig(el, this._getDetailCfg(cur)))}
+                  ></scenic-zha-room>`,
+                )
+              : nothing}
+          </div>
+        </div>
+      </div>
+    `;
+  }
 }
 
 // ---- Light card, for any dashboard ---------------------------------------
 
 class ScenicZhaLightCard extends ScenicZhaCard implements RetryableCard {
+  static override properties: PropertyDeclarations = {
+    _zoneId: { state: true },
+    _errorKey: { state: true },
+  };
+
   static override styles: CSSResultGroup = css`:host { display: block; }`;
 
+  declare _zoneId: string | null;
+  declare _errorKey: "app_room_not_found" | "app_not_set_up" | null;
+
   _retryTimer: ReturnType<typeof setTimeout> | null;
-  _inner: ChildCard | null;
   _token: object | null;
   _tries: number;
+  private _roomCfgZoneId: string | null;
+  private _roomCfg: Record<string, unknown> | null;
+  private _appliedCfg: WeakMap<HTMLElement, unknown>;
 
   constructor() {
     super();
+    this._zoneId = null;
+    this._errorKey = null;
     this._retryTimer = null;
-    this._inner = null;
     this._token = null;
     this._tries = 0;
+    this._roomCfgZoneId = null;
+    this._roomCfg = null;
+    this._appliedCfg = new WeakMap();
   }
 
   protected override _validate(config: Record<string, unknown>): void {
@@ -623,7 +741,11 @@ class ScenicZhaLightCard extends ScenicZhaCard implements RetryableCard {
     if (this._retryTimer != null) clearTimeout(this._retryTimer);
     this._retryTimer = null;
     this._config = config;
-    this._inner = null;
+    this._zoneId = null;
+    this._errorKey = null;
+    this._roomCfgZoneId = null;
+    this._roomCfg = null;
+    this._appliedCfg = new WeakMap();
     this._token = null;
     this._tries = 0;
     this._seen = null;
@@ -640,20 +762,49 @@ class ScenicZhaLightCard extends ScenicZhaCard implements RetryableCard {
   }
 
   protected override _onHass(hass: HomeAssistant | null, _prev: HomeAssistant | null): void {
-    if (this._inner) this._inner.hass = hass;
-    else if (!this._token) void this._build();
+    const inner = this.renderRoot?.querySelector<ChildCard>("scenic-zha-room");
+    if (inner) inner.hass = hass;
+    else if (!this._token && !this._zoneId) void this._build();
   }
 
   override getCardSize(): number {
     return 6;
   }
 
-  protected override shouldUpdate(): boolean {
-    return !this.hasUpdated;
+  private _getRoomCfg(zoneId: string): Record<string, unknown> {
+    if (this._roomCfgZoneId === zoneId && this._roomCfg) return this._roomCfg;
+    const cfg: Record<string, unknown> = {
+      type: "custom:scenic-zha-room",
+      zone_id: zoneId,
+      embedded: true,
+    };
+    this._roomCfgZoneId = zoneId;
+    this._roomCfg = cfg;
+    return cfg;
   }
 
-  protected override render(): TemplateResult {
-    return html`<slot></slot>`;
+  private _applyRoomConfig = (el: Element | undefined): void => {
+    if (!el || !this._zoneId) return;
+    const card = el as ChildCard;
+    const cfg = this._getRoomCfg(this._zoneId);
+    if (this._appliedCfg.get(card) !== cfg) {
+      this._appliedCfg.set(card, cfg);
+      card.setConfig(cfg);
+      if (this._hass) card.hass = this._hass;
+    }
+  };
+
+  protected override render(): TemplateResult | typeof nothing {
+    if (this._zoneId) {
+      return html`${keyed(
+        this._zoneId,
+        html`<scenic-zha-room ${ref(this._applyRoomConfig)}></scenic-zha-room>`,
+      )}`;
+    }
+    if (this._errorKey) {
+      return html`<ha-card style="padding: 16px;">${t(this._errorKey, this._hass)}</ha-card>`;
+    }
+    return nothing;
   }
 
   _build(): Promise<void> {
@@ -662,18 +813,12 @@ class ScenicZhaLightCard extends ScenicZhaCard implements RetryableCard {
         ? findZone(setup, this._config as { zone_id?: string | number | null; entity?: string | null })
         : null;
       if (!zone) return false;
-      const inner = document.createElement("scenic-zha-room") as ChildCard;
-      const roomCfg: RoomCardConfig = { type: "custom:scenic-zha-room", zone_id: String(zone.zone_id), embedded: true };
-      inner.setConfig(roomCfg as unknown as Record<string, unknown>);
-      inner.hass = this._hass;
-      this._inner = inner;
-      this.replaceChildren(inner);
+      this._errorKey = null;
+      this._zoneId = String(zone.zone_id);
       return true;
     }, (setup) => {
-      this.replaceChildren(mk("ha-card", {
-        style: "padding: 16px;",
-        textContent: t(setup ? "app_room_not_found" : "app_not_set_up", this._hass),
-      }));
+      this._zoneId = null;
+      this._errorKey = setup ? "app_room_not_found" : "app_not_set_up";
     });
   }
 

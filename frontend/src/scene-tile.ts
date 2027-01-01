@@ -552,7 +552,7 @@ export class ScenicZhaSceneTile extends ScenicZhaCard implements PickedTileEntry
       : scene.scene_entity_id
         ? this._hass.callService("scene", "turn_on", {}, { entity_id: scene.scene_entity_id })
         : cfg.select_entity_id
-          ? this._hass.callService("select", "select_option", { option: scene.name }, { entity_id: cfg.select_entity_id })
+          ? this._hass.callService(DOMAIN, "activate_scene", { scene: scene.key }, { entity_id: cfg.select_entity_id })
           : null;
     if (call) {
       catchToast(call, (err) => {

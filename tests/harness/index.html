@@ -1937,6 +1937,27 @@
             }
           }
           if (clearedEffects) setTimeout(window.publishShared, 0);
+        } else if (domain === DOMAIN && service === "activate_scene") {
+          let clearedEffects = false;
+          for (const id of targetIds) {
+            const z = zones.find((zone) => zone.select_entity_id === id);
+            if (!z || !states[id]) continue;
+            const sc = z.scenes.find((s) => s.key === data?.scene || s.name === data?.scene);
+            if (!sc) continue;
+            states[id] = { ...states[id], state: sc.name };
+            for (const l of z.lamps || []) {
+              if (sc.kind === "effect" && sc.base) {
+                window.sharedData.lamp_effects = window.sharedData.lamp_effects || {};
+                window.sharedData.lamp_effects[l.entity_id] = sc.base;
+                clearedEffects = true;
+              } else if (window.sharedData.lamp_effects?.[l.entity_id]) {
+                delete window.sharedData.lamp_effects[l.entity_id];
+                clearedEffects = true;
+              }
+            }
+            stateMutated = true;
+          }
+          if (clearedEffects) setTimeout(window.publishShared, 0);
         } else if (domain === "input_boolean" && (service === "turn_on" || service === "turn_off")) {
           for (const id of targetIds) {
             const cur = states[id];
@@ -2006,7 +2027,10 @@
         const tile = await until(() => [...appRoot.querySelectorAll("scenic-zha-room-tile")].find((t) => t.shadowRoot?.textContent.includes("Living Room")));
         tile.shadowRoot.querySelector(".tl").click();
         if (shotMode === "light") {
-          const room = await until(() => appRoot.querySelector("scenic-zha-room"));
+          const room = await until(() => {
+            const r = appRoot.querySelector("scenic-zha-room");
+            return r?.shadowRoot?.querySelector("scenic-zha-light-bar")?.shadowRoot?.querySelector(".name")?.textContent === "Living Room" ? r : null;
+          });
           const lamp = await until(() => [...room.shadowRoot.querySelectorAll("scenic-zha-light-tile")].find((t) => t.shadowRoot?.textContent.includes("Floor Lamp")));
           lamp.shadowRoot.querySelector(".meta, .lt")?.click();
         }
@@ -2019,7 +2043,10 @@
         const appRoot = document.querySelector("scenic-zha-app").shadowRoot;
         const tile = await until(() => [...appRoot.querySelectorAll("scenic-zha-room-tile")].find((t) => t.shadowRoot?.textContent.includes("Living Room")));
         tile.shadowRoot.querySelector(".tl").click();
-        const room = await until(() => appRoot.querySelector("scenic-zha-room"));
+        const room = await until(() => {
+          const r = appRoot.querySelector("scenic-zha-room");
+          return r?.shadowRoot?.querySelector("scenic-zha-light-bar")?.shadowRoot?.querySelector(".name")?.textContent === "Living Room" ? r : null;
+        });
         (await until(() => room.shadowRoot.querySelector(".sc-add"))).click();
         const sheet = await until(() => document.querySelector("scenic-zha-sheet"));
         const addSceneRoot = await until(() => sheet.shadowRoot?.querySelector("scenic-zha-add-scene")?.shadowRoot);

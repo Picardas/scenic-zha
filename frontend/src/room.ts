@@ -1,5 +1,18 @@
-import { css, html, type CSSResultGroup, type PropertyValues, type TemplateResult } from "lit";
-import { addSceneSheet, makeTrioDiscs } from "./add-scene.ts";
+import {
+  css,
+  html,
+  nothing,
+  type CSSResultGroup,
+  type PropertyDeclarations,
+  type PropertyValues,
+  type TemplateResult,
+} from "lit";
+import { keyed } from "lit/directives/keyed.js";
+import { live } from "lit/directives/live.js";
+import { ref } from "lit/directives/ref.js";
+import { repeat } from "lit/directives/repeat.js";
+import { styleMap } from "lit/directives/style-map.js";
+import { TRIO_GRADIENTS, addSceneSheet } from "./add-scene.ts";
 import { ScenicZhaCard } from "./base-card.ts";
 import { sceneColours, sceneLook } from "./colors.ts";
 import { haIcon, mk } from "./constants.ts";
@@ -11,7 +24,6 @@ import {
   automationIcon,
   entityDomain,
   formatRoutineSummary,
-  makeRoutineControl,
   mergeAutomationOrder,
   roomAutomationsFor,
   routineOn,
@@ -19,6 +31,7 @@ import {
   summaryHelperIds,
   type HaSwitchElement,
 } from "./routines.ts";
+import { runRoutine, toggleRoutine } from "./routines-logic.ts";
 import { STRIP_CSS, SceneStrip, type SceneStripHolder, type SceneTileElement } from "./scene-strip.ts";
 import { openSheet, penButton, sheetFooter, textButton } from "./sheet.ts";
 import { openPickers, openRoutineSheets, openSheets, shared } from "./state.ts";
@@ -52,6 +65,7 @@ import type {
   HassState,
   HomeAssistant,
   LightBarConfig,
+  PlugEntry,
   RoomCardConfig,
   RoutineCardLike,
   SceneTileConfig,
@@ -64,13 +78,9 @@ import {
   applyEntityOrder,
   attachScrollButtons,
   freeScroll,
-  keepFocus,
-  makeEditPenButton,
-  makeGripHandle,
   openHaEditor,
   sortable,
   statesChanged,
-  syncEditPenButton,
   type SortableHandle,
 } from "./ui.ts";
 
@@ -101,23 +111,19 @@ type StripRowElement = HTMLDivElement & {
   _syncScrollNav?: () => void;
 };
 
-interface AccessoriesState {
-  section: HTMLElement;
-  row: StripRowElement;
-  key: string | null;
-  cards: ChildCard[];
-  sorter: SortableHandle;
+interface AutomationRowModel {
+  id: string;
+  name: string;
+  icon: string;
+  on: boolean;
+  off: boolean;
+  script: boolean;
+  subText: string;
 }
 
-interface AutomationsState {
-  section: HTMLElement;
-  list: HTMLDivElement;
-  sig: string | null;
-  sorter: SortableHandle;
-  pendingKey: string | null;
-  localeKey: string | null;
-  tracker: { _seen: (HassState | undefined)[] | null };
-}
+type AccessoryItem =
+  | { kind: "switch"; id: string; sw: SwitchEntry }
+  | { kind: "plug"; id: string; plug: PlugEntry };
 
 function watchRoomEntities(
   host: RoomWatchHost,
@@ -137,7 +143,15 @@ function watchRoomEntities(
   if (areasChanged || statesChanged(host._roomsStateTracker, hass, ids)) checkRooms(hass);
 }
 
-function makeEditRow({
+function renderGripHandle(title?: string, lang: LangSource = "en"): TemplateResult {
+  return html`<span
+    class="handle"
+    title=${title ?? t("ui_hold_drag_move", lang)}
+    aria-hidden="true"
+  ><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg></span>`;
+}
+
+function renderEditRow({
   id,
   icon,
   name,
@@ -146,25 +160,31 @@ function makeEditRow({
   lang = "en",
   withHandle = true,
   focusable = true,
-}: MakeEditRowOptions): HTMLDivElement {
-  const ic = haIcon(icon);
-  ic.classList.add("room-ic");
-  const row = mk(
-    "div",
-    { className: "tl edit" },
-    mk("span", { className: badgeClass }, ic),
-    mk("span", { className: "name", textContent: name }),
-  );
-  row.dataset.id = String(id);
-  if (focusable) row.tabIndex = 0;
-  if (withHandle) row.append(makeGripHandle(handleTitle ?? t("room_drag_to_reorder", lang), lang));
-  return row;
+}: MakeEditRowOptions): TemplateResult {
+  return html`<div
+    class="tl edit"
+    data-id=${String(id)}
+    tabindex=${focusable ? "0" : nothing}
+  >
+    <span class=${badgeClass}><ha-icon class="room-ic" icon=${icon}></ha-icon></span>
+    <span class="name">${name}</span>
+    ${withHandle ? renderGripHandle(handleTitle ?? t("room_drag_to_reorder", lang), lang) : nothing}
+  </div>`;
 }
 
 // ---- Room page -----------------------------------------------------------
 
 // One room: its header, scenes, lights and accessories.
 class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCard, RoomWatchHost {
+  static override properties: PropertyDeclarations = {
+    _zone: { state: true },
+    _managing: { state: true },
+    _sharedRev: { state: true },
+    _autoRev: { state: true },
+    _accSortGen: { state: true },
+    _autoSortGen: { state: true },
+  };
+
   static override styles: CSSResultGroup = [
     TACTILE_CSS,
     ICON_BADGE_CSS,
@@ -181,6 +201,7 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
       .head h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
                  text-transform: uppercase; color: var(--secondary-text-color); }
       .slot { display: inline-flex; align-items: center; gap: 8px; }
+      .snav-slot { display: contents; }
     `,
     HEAD_PEN_CSS,
     css`
@@ -243,6 +264,13 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
     AUTO_EDIT_ROW_CSS,
   ];
 
+  declare _zone: ZoneEntry | null;
+  declare _managing: boolean;
+  declare _sharedRev: number;
+  declare _autoRev: number;
+  declare _accSortGen: number;
+  declare _autoSortGen: number;
+
   _roomsAreasRef: Record<string, HassArea | undefined> | null;
   _roomsWatchIds: string[] | null;
   _roomsStateTracker: { _seen: (HassState | undefined)[] | null } | null;
@@ -250,22 +278,43 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
   _ro: ResizeObserver | null;
   _width: number;
   _token: object | null;
-  _zone: ZoneEntry | null;
   _display: { name: string; icon: string };
-  _children: ChildCard[];
-  _strips: SceneStrip[];
-  _rows: StripRowElement[];
+  _strip: SceneStrip | null;
+  _stripCards: ChildCard[];
   _scroll: Map<string, number>;
-  _scenes: HTMLElement | null;
-  _acc: AccessoriesState | null;
-  _autos: AutomationsState | null;
-  _penBtn: HTMLButtonElement | null;
-  _sceneActions: HTMLDivElement | null;
-  _managing: boolean;
   _ownedSheets: Set<SheetLike>;
+  private _headCfg: Record<string, unknown> | null;
+  private _headCfgBack: boolean;
+  private _lampCfgs: Map<string, Record<string, unknown>>;
+  private _plugCfgs: Map<string, { sig: string; cfg: Record<string, unknown> }>;
+  private _appliedCfg: WeakMap<HTMLElement, unknown>;
+  private _freeScrollAttached: WeakSet<HTMLElement>;
+  private _scrollNavMeta: WeakMap<HTMLSpanElement, { target: Element; lang: string; label: string }>;
+  private _scenesNavSlot: HTMLSpanElement | null;
+  private _lightsNavSlot: HTMLSpanElement | null;
+  private _lightsRow: StripRowElement | null;
+  private _accNavSlot: HTMLSpanElement | null;
+  private _accRow: StripRowElement | null;
+  private _accListEl: StripRowElement | null;
+  private _accSorter: SortableHandle | null;
+  private _accScrollRestore: number | null;
+  private _pendingFocusAccId: string | null;
+  private _autoListEl: HTMLDivElement | null;
+  private _autoSorter: SortableHandle | null;
+  private _pendingFocusAutoId: string | null;
+  private _autoTracker: { _seen: (HassState | undefined)[] | null };
+  private _autoPendingKey: string | null;
+  private _autoLocaleKey: string | null;
+  private _autoSig: string | null;
 
   constructor() {
     super();
+    this._zone = null;
+    this._managing = false;
+    this._sharedRev = 0;
+    this._autoRev = 0;
+    this._accSortGen = 0;
+    this._autoSortGen = 0;
     this._roomsAreasRef = null;
     this._roomsWatchIds = null;
     this._roomsStateTracker = null;
@@ -273,19 +322,34 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
     this._ro = null;
     this._width = 0;
     this._token = null;
-    this._zone = null;
     this._display = { name: "", icon: "mdi:lightbulb-group" };
-    this._children = [];
-    this._strips = [];
-    this._rows = [];
+    this._strip = null;
+    this._stripCards = [];
     this._scroll = new Map();
-    this._scenes = null;
-    this._acc = null;
-    this._autos = null;
-    this._penBtn = null;
-    this._sceneActions = null;
-    this._managing = false;
     this._ownedSheets = new Set();
+    this._headCfg = null;
+    this._headCfgBack = false;
+    this._lampCfgs = new Map();
+    this._plugCfgs = new Map();
+    this._appliedCfg = new WeakMap();
+    this._freeScrollAttached = new WeakSet();
+    this._scrollNavMeta = new WeakMap();
+    this._scenesNavSlot = null;
+    this._lightsNavSlot = null;
+    this._lightsRow = null;
+    this._accNavSlot = null;
+    this._accRow = null;
+    this._accListEl = null;
+    this._accSorter = null;
+    this._accScrollRestore = null;
+    this._pendingFocusAccId = null;
+    this._autoListEl = null;
+    this._autoSorter = null;
+    this._pendingFocusAutoId = null;
+    this._autoTracker = { _seen: null };
+    this._autoPendingKey = null;
+    this._autoLocaleKey = null;
+    this._autoSig = null;
   }
 
   private get _roomConfig(): RoomCardConfig | null {
@@ -301,7 +365,6 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
     super.setConfig(config);
     if (this._body) {
       this._resetState();
-      this._body.replaceChildren();
       if (this._hass) this._start();
     }
   }
@@ -310,18 +373,32 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
     return 8;
   }
 
+  private _forwardHass(hass: HomeAssistant | null): void {
+    for (const card of this._stripCards) card.hass = hass;
+    for (const el of this.renderRoot?.querySelectorAll<ChildCard>("scenic-zha-light-bar, scenic-zha-light-tile") ?? []) {
+      el.hass = hass;
+    }
+  }
+
   protected override _onHass(hass: HomeAssistant | null, prev: HomeAssistant | null): void {
     if (hass) setRoomsHass(hass);
     if (!prev && hass && this._config && this._body) this._start();
-    for (const child of this._children) child.hass = hass;
+    this._forwardHass(hass);
     if (hass) {
       for (const picker of openPickers) picker.setHass(hass);
       for (const routine of openRoutineSheets) routine.hass = hass;
     }
-    this._syncAutomations();
+    const localeChanged = Boolean(
+      prev &&
+        hass &&
+        (hass.language !== prev.language ||
+          hass.locale?.language !== prev.locale?.language ||
+          hass.locale?.time_format !== prev.locale?.time_format),
+    );
+    this._checkAutomationsChanged(hass, localeChanged);
     this._maybeCheckRooms(hass);
-    if (prev && hass && (hass.language !== prev.language || hass.locale?.language !== prev.locale?.language) && this._zone && this._body) {
-      this._show();
+    if (localeChanged && this._zone) {
+      this._sharedRev += 1;
     }
   }
 
@@ -366,8 +443,7 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
 
   _manageEsc = (ev: KeyboardEvent): void => {
     if (ev.key === "Escape" && this._managing && !openSheets.size) {
-      this._setManaging(false);
-      this._syncManageBtn();
+      this._managing = false;
     }
   };
 
@@ -379,23 +455,33 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
   }
 
   _destroyBuilt(): void {
-    for (const strip of this._strips || []) strip.destroy?.();
-    this._acc?.sorter?.destroy?.();
-    this._autos?.sorter?.destroy?.();
+    this._strip?.destroy();
+    this._accSorter?.destroy();
+    this._accSorter = null;
+    this._accListEl = null;
+    this._autoSorter?.destroy();
+    this._autoSorter = null;
+    this._autoListEl = null;
   }
 
   private _resetState(): void {
     this._destroyBuilt();
-    this._children = [];
-    this._strips = [];
-    this._rows = [];
+    this._strip = null;
+    this._stripCards = [];
     this._zone = null;
-    this._scenes = null;
-    this._acc = null;
-    this._autos = null;
-    this._penBtn = null;
-    this._sceneActions = null;
     this._managing = false;
+    this._headCfg = null;
+    this._headCfgBack = false;
+    this._lampCfgs.clear();
+    this._plugCfgs.clear();
+    this._appliedCfg = new WeakMap();
+    this._autoTracker = { _seen: null };
+    this._autoPendingKey = null;
+    this._autoLocaleKey = null;
+    this._autoSig = null;
+    this._pendingFocusAccId = null;
+    this._pendingFocusAutoId = null;
+    this._accScrollRestore = null;
     this._ownedSheets = new Set();
     this._resetRoomWatch();
   }
@@ -409,14 +495,6 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
     const sheets = [...(this._ownedSheets || [])];
     this._ownedSheets?.clear();
     for (const sheet of sheets) sheet.close?.();
-  }
-
-  protected override shouldUpdate(): boolean {
-    return !this.hasUpdated;
-  }
-
-  protected override render(): TemplateResult {
-    return html`<div class="body"></div>`;
   }
 
   protected override firstUpdated(_changed: PropertyValues): void {
@@ -442,6 +520,50 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
     if (this._hass && this._config) this._start();
   }
 
+  private _applyZone(zone: ZoneEntry, allZones: readonly ZoneEntry[]): void {
+    this._strip?.destroy();
+    this._stripCards = [];
+    this._zone = zone;
+    this._resetRoomWatch();
+    this._display = zoneDisplay(zone, areaCounts(allZones));
+    const back = Boolean(this._roomConfig?.back);
+    this._headCfgBack = back;
+    this._headCfg = {
+      ...zoneHead(zone, this._display, allZones),
+      ...(back ? { back: true } : {}),
+    };
+    this._lampCfgs.clear();
+    for (const l of Array.isArray(zone.lamps) ? zone.lamps : []) {
+      this._lampCfgs.set(l.entity_id, {
+        type: "custom:scenic-zha-light-tile",
+        entity: l.entity_id,
+        ...(l.name ? { name: l.name } : {}),
+        has_signify: Boolean(l.signify),
+        member_meta: { [l.entity_id]: { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" } },
+      });
+    }
+    this._plugCfgs.clear();
+    this._appliedCfg = new WeakMap();
+    const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
+    const zid = String(zone.zone_id);
+    const strip = new SceneStrip(this, {
+      zoneId: zid,
+      roomName: this._display.name,
+      selectEntityId: zone.select_entity_id,
+      roomLight: zone.light_entity_id,
+      memberEntities: lamps.map((l) => l.entity_id).filter(Boolean),
+      dynamicSwitch: zone.dynamic_switch_entity_id || null,
+      admin: Boolean(this._hass?.user?.is_admin),
+    });
+    strip.restoreScroll(this._scroll, `R:${zid}`);
+    this._strip = strip;
+    this._autoTracker = { _seen: null };
+    this._autoPendingKey = null;
+    this._autoLocaleKey = null;
+    this._autoSig = null;
+    this._sharedRev += 1;
+  }
+
   _start(): void {
     if (!this._hass) return;
     if (this.isConnected !== false) watchShared(this._hass, this);
@@ -454,10 +576,7 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
     const setup = lastSetup || (await loadSetup(this._hass).catch(() => null));
     const zone = token === this._token && setup ? findZone(setup, this._roomConfig) : null;
     if (!zone || !setup) return;
-    this._zone = zone;
-    this._resetRoomWatch();
-    this._display = zoneDisplay(zone, areaCounts(setup.zones));
-    this._show();
+    this._applyZone(zone, setup.zones);
   }
 
   _card(config: SceneTileConfig): SceneTileElement;
@@ -467,288 +586,575 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
     const card = document.createElement(tag) as ChildCard;
     card.setConfig(config as unknown as Record<string, unknown>);
     if (this._hass) card.hass = this._hass;
-    this._children.push(card);
+    this._stripCards.push(card);
     return card;
   }
 
   _forget(card: HTMLElement): void {
-    this._children = this._children.filter((c) => c !== card);
-  }
-
-  _section(title: string, content: HTMLElement): HTMLElement {
-    const slot = mk("span", { className: "slot" });
-    const head = mk("div", { className: "head" }, mk("h2", { textContent: title }), slot);
-    if (content.classList?.contains("strip")) attachScrollButtons(content, slot, title, this._hass);
-    return mk("section", {}, head, content);
+    this._stripCards = this._stripCards.filter((c) => c !== card);
   }
 
   _size(): void {
     if (!(this._width > 0)) return;
     const { cw, rh } = stripSizes(this._width);
-    for (const strip of this._strips) strip.size(this._width);
-    for (const row of this._rows) {
+    this._strip?.size(this._width);
+    for (const row of [this._lightsRow, this._accRow]) {
+      if (!row) continue;
       row.style.setProperty("--cw", `${cw}px`);
       row.style.setProperty("--rh", `${rh}px`);
       row._syncScrollNav?.();
     }
   }
 
-  _syncManageBtn(): void {
-    if (!this._penBtn) return;
-    syncEditPenButton(this._penBtn, this._managing, {
-      editLabel: t("room_manage", this._hass),
-      doneLabel: t("room_manage_done", this._hass),
-      lang: this._hass,
-    });
-  }
-
-  _show(): void {
-    const zone = this._zone;
-    const cfg = this._roomConfig;
-    if (!zone || !cfg || !this._body) return;
-    const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
-    const zid = String(zone.zone_id);
-    this._destroyBuilt();
-    this._children = [];
-    this._strips = [];
-    this._rows = [];
-    this._acc = null;
-    this._autos = null;
-    this._penBtn = null;
-    this._sceneActions = null;
-    this._body.replaceChildren();
-    const strip = new SceneStrip(this, {
-      zoneId: zid,
-      roomName: this._display.name,
-      selectEntityId: zone.select_entity_id,
-      roomLight: zone.light_entity_id,
-      memberEntities: lamps.map((l) => l.entity_id).filter(Boolean),
-      dynamicSwitch: zone.dynamic_switch_entity_id || null,
-      admin: Boolean(this._hass?.user?.is_admin),
-    });
-    strip.restoreScroll(this._scroll, `R:${zid}`);
-    this._strips.push(strip);
-    this._scenes = this._section(t("room_scenes", this._hass), strip.grid);
-    if (strip.admin) {
-      if (this._managing) strip.setEditing(true);
-      const slot = this._scenes.querySelector(".slot");
-      const penBtn = makeEditPenButton(this._managing, {
-        editLabel: t("room_manage", this._hass),
-        doneLabel: t("room_manage_done", this._hass),
-        lang: this._hass,
-      });
-      this._penBtn = penBtn;
-      penBtn.addEventListener("click", () => {
-        this._setManaging(!strip.editing);
-        this._syncManageBtn();
-      });
-      slot?.append(penBtn);
-
-      const trio = makeTrioDiscs("span");
-      const onSheet = (sheet: SheetLike): void => {
-        this._trackSheet(sheet);
-      };
-      const isAlive = (): boolean => Boolean(this.isConnected);
-      const galBtn = mk("button", { type: "button", className: "sc-gal" }, trio, mk("span", { textContent: t("room_scene_gallery", this._hass) }));
-      galBtn.addEventListener("click", () => {
-        if (!this._hass) return;
-        this._trackSheet(addSceneSheet(
-          this._hass,
-          { zone_id: zid, name: this._display.name },
-          { view: "gallery", rootView: "gallery", onSheet, isAlive },
-        ));
-      });
-      const addLabel = t("room_create_or_add_scene", this._hass);
-      const addBtn = mk("button", { type: "button", className: "sc-add", title: addLabel }, haIcon("mdi:plus"));
-      addBtn.setAttribute("aria-label", addLabel);
-      addBtn.addEventListener("click", () => {
-        if (!this._hass) return;
-        this._trackSheet(addSceneSheet(
-          this._hass,
-          { zone_id: zid, name: this._display.name },
-          { view: "hub", rootView: "hub", onSheet, isAlive },
-        ));
-      });
-      const actions = mk("div", { className: "scene-actions" }, galBtn, addBtn);
-      actions.hidden = Boolean(cfg.embedded) && !this._managing;
-      this._sceneActions = actions;
-      this._scenes.append(actions);
-    } else {
-      this._managing = false;
-    }
-
-    this._body.append(
-      this._card({ ...zoneHead(zone, this._display, lastSetup?.zones), ...(cfg.back ? { back: true } : {}) }),
-      this._scenes,
-    );
-    if (lamps.length > 0) {
-      const row = this._row();
-      for (const l of lamps) {
-        row.append(this._card({
-          type: "custom:scenic-zha-light-tile",
-          entity: l.entity_id,
-          ...(l.name ? { name: l.name } : {}),
-          has_signify: Boolean(l.signify),
-          member_meta: { [l.entity_id]: { signify: Boolean(l.signify), dimmable: l.kind !== "on_off" } },
-        }));
-      }
-      this._body.append(this._section(t("room_lights", this._hass), row));
-    }
-    const row = this._row();
-    const accSorter = sortable(
-      row,
-      () => [...row.children] as HTMLElement[],
-      () => Boolean(this._managing),
-      (order: string[]) => {
-        if (!this._hass) return;
-        changeShared(this._hass, { type: "set_zone_accessory_order", zone_id: zid, order }, (data) => {
-          data.zone_accessory_orders = { ...(data.zone_accessory_orders || {}), [zid]: order };
-        });
-      },
-      { autoScroll: true, onDrop: () => this._syncAccessories() },
-    );
-    this._acc = { section: this._section(t("room_accessories", this._hass), row), row, key: null, cards: [], sorter: accSorter };
-    if (this._managing) {
-      row.toggleAttribute("managing", true);
-      accSorter.sync();
-    }
-    this._body.append(this._acc.section);
-    const autoList = mk("div", { className: "auto-list" });
-    const autoSorter = sortable(
-      autoList,
-      () => [...autoList.children] as HTMLElement[],
-      () => Boolean(this._managing),
-      (order: string[]) => {
-        if (!this._hass) return;
-        changeShared(this._hass, { type: "set_automation_order", order }, (data) => {
-          const baseline = (data.room_automations ?? []).map((a) => a.entity_id);
-          data.automation_order = mergeAutomationOrder(data.automation_order ?? [], order, baseline);
-        });
-      },
-      { handle: ".handle", onDrop: () => this._syncAutomations(true) },
-    );
-    this._autos = {
-      section: this._section(t("room_automations", this._hass), autoList),
-      list: autoList,
-      sig: null,
-      sorter: autoSorter,
-      pendingKey: null,
-      localeKey: null,
-      tracker: { _seen: null },
-    };
-    if (this._managing) {
-      autoList.toggleAttribute("managing", true);
-      autoSorter.sync();
-    }
-    this._body.append(this._autos.section);
-    this._sharedChanged();
-    this._size();
-  }
-
-  _setManaging(on: boolean): void {
-    this._managing = Boolean(on);
-    if (this._sceneActions) {
-      this._sceneActions.hidden = Boolean(this._roomConfig?.embedded) && !this._managing;
-    }
-    this._strips[0]?.setEditing(this._managing);
-    if (this._acc) {
-      this._acc.row.toggleAttribute("managing", this._managing);
-      this._acc.sorter.sync();
-      this._syncAccessories();
-    }
-    if (this._autos) {
-      this._autos.list.toggleAttribute("managing", this._managing);
-      this._autos.sorter.sync();
-      this._syncAutomations(true);
-    }
-  }
-
-  // A one-row strip for lights and accessories.
-  _row(): StripRowElement {
-    const row = mk("div", { className: "strip" }) as StripRowElement;
-    freeScroll(row, { skip: () => Boolean(this._managing) });
-    this._rows.push(row);
-    return row;
-  }
-
   _sharedChanged(): void {
     const zone = this._zone;
-    if (!zone || !this._body) return;
+    if (!zone) return;
     const fresh = this._roomConfig ? findZone(lastSetup, this._roomConfig) : null;
-    if (fresh && fresh !== zone && lastSetup) { // the setup was loaded afresh: lamps or names changed
-      this._zone = fresh;
-      this._resetRoomWatch();
-      this._display = zoneDisplay(fresh, areaCounts(lastSetup.zones));
-      this._show();
+    if (fresh && fresh !== zone && lastSetup) {
+      this._applyZone(fresh, lastSetup.zones);
       return;
     }
-    const zid = String(zone.zone_id);
-    const zoneScenes = shared.data?.zone_scenes?.[zid] ?? zone.scenes;
-    const [strip] = this._strips;
-    strip?.sync(zoneScenes, shared.data?.layouts?.[zid]);
-    // An admin keeps the section (and its Manage button) even with no scenes showing.
-    if (this._scenes && strip) this._scenes.hidden = !strip.count && !strip.admin;
-    if (this._acc) this._syncAccessories();
-    if (this._autos) this._syncAutomations(true);
-    for (const child of this._children) child.refreshShared?.();
+    this._checkAutomationsChanged(this._hass, true);
+    if (!this._accSorter?.isDragging()) {
+      this._sharedRev += 1;
+    } else if (this._strip) {
+      const zid = String(zone.zone_id);
+      const zoneScenes = shared.data?.zone_scenes?.[zid] ?? zone.scenes;
+      this._strip.sync(zoneScenes, shared.data?.layouts?.[zid]);
+    }
+    for (const child of this._stripCards) child.refreshShared?.();
+    for (const el of this.renderRoot?.querySelectorAll<ChildCard>("scenic-zha-light-bar, scenic-zha-light-tile") ?? []) {
+      el.refreshShared?.();
+    }
   }
 
-  _syncAccessories(): void {
-    const zone = this._zone;
-    const acc = this._acc;
-    if (!zone || !acc || acc.sorter?.isDragging()) return;
+  private _computeAccessories(zone: ZoneEntry): AccessoryItem[] {
     const zid = String(zone.zone_id);
-    const managing = Boolean(this._managing);
     const switches = (shared.data?.switches ?? []).filter((sw) => (sw.zone_ids ?? []).map(String).includes(zid));
     const plugs = mergeZonePlugs(zone.plugs, shared.data?.labelled_plugs?.[zid]);
-    const combined = applyEntityOrder(
+    return applyEntityOrder(
       [
-        ...switches.map((sw) => ({ kind: "switch" as const, id: sw.entity_id, sw })),
-        ...plugs.map((plug) => ({ kind: "plug" as const, id: plug.entity_id, plug })),
+        ...switches.map((sw): AccessoryItem => ({ kind: "switch", id: sw.entity_id, sw })),
+        ...plugs.map((plug): AccessoryItem => ({ kind: "plug", id: plug.entity_id, plug })),
       ],
       shared.data?.zone_accessory_orders?.[zid],
       (item) => item.id,
     );
-    const key = JSON.stringify([managing, switches, plugs, combined.map((item) => item.id)]);
-    if (key === acc.key) return;
-    acc.key = key;
-    for (const card of acc.cards) this._forget(card);
-    acc.cards = [];
-    const children: HTMLElement[] = combined.map((item) => {
-      if (item.kind === "switch") {
-        const sw = item.sw;
-        const tile = mk(
-          "button",
-          { type: "button", className: "sw" },
-          mk("span", { className: "si" }, haIcon(sw.kind === "tap_dial" ? "mdi:knob" : "mdi:light-switch")),
-          mk("span", { className: "swn", textContent: sw.name }),
-        );
-        tile.dataset.id = sw.entity_id;
-        tile.toggleAttribute("editing", managing);
-        if (managing) tile.append(makeGripHandle(undefined, this._hass));
-        tile.addEventListener("click", () => { if (!tile.hasAttribute("editing")) this._openSwitch(sw); });
-        return tile;
-      }
-      const plug = item.plug;
-      const card = this._card({
-        type: "custom:scenic-zha-light-tile",
-        entity: plug.entity_id,
-        ...(plug.name ? { name: plug.name } : {}),
-        plug: true,
+  }
+
+  private _getPlugCfg(plug: PlugEntry): Record<string, unknown> {
+    const sig = JSON.stringify([plug.entity_id, plug.name || ""]);
+    const cached = this._plugCfgs.get(plug.entity_id);
+    if (cached && cached.sig === sig) return cached.cfg;
+    const cfg: Record<string, unknown> = {
+      type: "custom:scenic-zha-light-tile",
+      entity: plug.entity_id,
+      ...(plug.name ? { name: plug.name } : {}),
+      plug: true,
+    };
+    this._plugCfgs.set(plug.entity_id, { sig, cfg });
+    return cfg;
+  }
+
+  private _computeAutomations(zone: ZoneEntry): { list: AutomationRowModel[]; sig: string } {
+    const zid = String(zone.zone_id);
+    const states = this._hass?.states ?? {};
+    const items = roomAutomationsFor(zid);
+    const managing = Boolean(this._managing && this._hass?.user?.is_admin);
+    const list: AutomationRowModel[] = items.map((item) => {
+      const id = item.entity_id;
+      const st = states[id];
+      const off = !st || st.state === "unavailable";
+      const on = routineOn(id, st);
+      const script = entityDomain(id) === "script";
+      const running = !off && !script && on && Number(st?.attributes?.current) > 0;
+      const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: zid, lang: this._hass });
+      const subText = off
+        ? t("state_unavailable", this._hass)
+        : script
+          ? t(on ? "routine_running" : "routine_script", this._hass)
+          : summaryText
+            ? (running ? t("routine_running_summary", this._hass, { summary: summaryText }) : summaryText)
+            : t(running ? "routine_running" : (on ? "state_on" : "state_off"), this._hass);
+      return {
+        id,
+        name: st?.attributes?.friendly_name || id,
+        icon: automationIcon(id, st, item.summary),
+        on,
+        off,
+        script,
+        subText,
+      };
+    });
+    const sig = JSON.stringify(
+      managing ? [true, list.map(({ id, name, icon }) => [id, name, icon])] : [false, list],
+    );
+    return { list, sig };
+  }
+
+  private _checkAutomationsChanged(hass: HomeAssistant | null, force = false): void {
+    const zone = this._zone;
+    if (!zone || this._autoSorter?.isDragging()) return;
+    const zid = String(zone.zone_id);
+    const items = roomAutomationsFor(zid);
+    const ids = items.map((a) => a.entity_id);
+    const watchIds = [...new Set([...ids, ...items.flatMap((a) => summaryHelperIds(a.summary))])];
+    const pendingKey = ids.map((id) => `${id}:${routinePending.get(id)?.value ?? ""}`).join(",");
+    const localeKey = `${hass?.language || ""}|${hass?.locale?.language || ""}|${hass?.locale?.time_format || ""}`;
+    const changed = !hass || statesChanged(this._autoTracker, hass, watchIds);
+    if (!force && this._autoPendingKey === pendingKey && this._autoLocaleKey === localeKey && !changed) return;
+    this._autoPendingKey = pendingKey;
+    this._autoLocaleKey = localeKey;
+    const { sig } = this._computeAutomations(zone);
+    if (sig !== this._autoSig) {
+      this._autoSig = sig;
+      this._autoRev += 1;
+    }
+  }
+
+  protected override willUpdate(changed: PropertyValues): void {
+    if (changed.has("_accSortGen") && this._accRow) {
+      this._accScrollRestore = this._accRow.scrollLeft;
+    }
+    const zone = this._zone;
+    if (!zone) return;
+    const back = Boolean(this._roomConfig?.back);
+    if (this._headCfg && this._headCfgBack !== back) {
+      this._headCfgBack = back;
+      const next: Record<string, unknown> = { ...this._headCfg };
+      if (back) next.back = true;
+      else delete next.back;
+      this._headCfg = next;
+    }
+    const strip = this._strip;
+    if (strip) {
+      const admin = Boolean(this._hass?.user?.is_admin);
+      strip.admin = admin;
+      if (!admin && this._managing) this._managing = false;
+      if (strip.editing !== this._managing) strip.setEditing(this._managing);
+      const zid = String(zone.zone_id);
+      const zoneScenes = shared.data?.zone_scenes?.[zid] ?? zone.scenes;
+      strip.sync(zoneScenes, shared.data?.layouts?.[zid]);
+    }
+    this._autoSig = this._computeAutomations(zone).sig;
+  }
+
+  protected override updated(_changed: PropertyValues): void {
+    this._accSorter?.sync();
+    this._autoSorter?.sync();
+    if (this._accScrollRestore !== null && this._accRow) {
+      this._accRow.scrollLeft = this._accScrollRestore;
+      this._accScrollRestore = null;
+    }
+    if (this._pendingFocusAccId && this._accRow) {
+      const id = this._pendingFocusAccId;
+      this._pendingFocusAccId = null;
+      const match = [...this._accRow.children].find((node): node is HTMLElement => (node as HTMLElement).dataset?.id === id);
+      match?.focus();
+    }
+    if (this._pendingFocusAutoId && this._autoListEl) {
+      const id = this._pendingFocusAutoId;
+      this._pendingFocusAutoId = null;
+      const match = [...this._autoListEl.children].find((node): node is HTMLElement => (node as HTMLElement).dataset?.id === id);
+      match?.focus();
+    }
+    if (this._zone) {
+      this._syncScrollNav(this._scenesNavSlot, this._strip?.grid ?? null, t("room_scenes", this._hass));
+      this._syncScrollNav(this._lightsNavSlot, this._lightsRow, t("room_lights", this._hass));
+      this._syncScrollNav(this._accNavSlot, this._accRow, t("room_accessories", this._hass));
+      this._size();
+    }
+  }
+
+  private _syncScrollNav(slot: HTMLSpanElement | null, target: StripRowElement | null, label: string): void {
+    if (!slot || !target) return;
+    const langKey = `${this._hass?.language || ""}|${this._hass?.locale?.language || ""}`;
+    const prev = this._scrollNavMeta.get(slot);
+    if (prev && prev.target === target && prev.lang === langKey && prev.label === label) {
+      target._syncScrollNav?.();
+      return;
+    }
+    slot.replaceChildren();
+    attachScrollButtons(target, slot, label, this._hass);
+    this._scrollNavMeta.set(slot, { target, lang: langKey, label });
+  }
+
+  private _applyCardConfig(el: Element | undefined, cfg: Record<string, unknown> | null): void {
+    if (!el || !cfg) return;
+    const card = el as ChildCard;
+    if (this._appliedCfg.get(card) !== cfg) {
+      this._appliedCfg.set(card, cfg);
+      card.setConfig(cfg);
+      if (this._hass) card.hass = this._hass;
+    }
+  }
+
+  private _bindHeadBar = (el: Element | undefined): void => {
+    this._applyCardConfig(el, this._headCfg);
+  };
+
+  private _bindScenesNavSlot = (el: Element | undefined): void => {
+    this._scenesNavSlot = (el as HTMLSpanElement | undefined) ?? null;
+  };
+
+  private _bindLightsNavSlot = (el: Element | undefined): void => {
+    this._lightsNavSlot = (el as HTMLSpanElement | undefined) ?? null;
+  };
+
+  private _bindLightsRow = (el: Element | undefined): void => {
+    const row = (el as StripRowElement | undefined) ?? null;
+    this._lightsRow = row;
+    if (row && !this._freeScrollAttached.has(row)) {
+      this._freeScrollAttached.add(row);
+      freeScroll(row, { skip: () => Boolean(this._managing) });
+    }
+  };
+
+  private _bindAccNavSlot = (el: Element | undefined): void => {
+    this._accNavSlot = (el as HTMLSpanElement | undefined) ?? null;
+  };
+
+  private _bindAccList = (el: Element | undefined): void => {
+    const row = (el as StripRowElement | undefined) ?? null;
+    this._accRow = row;
+    if (row && !this._freeScrollAttached.has(row)) {
+      this._freeScrollAttached.add(row);
+      freeScroll(row, { skip: () => Boolean(this._managing) });
+    }
+    if (row === this._accListEl) return;
+    this._accSorter?.destroy();
+    this._accSorter = null;
+    this._accListEl = row;
+    if (!row) return;
+    this._accSorter = sortable(
+      row,
+      () => [...row.children] as HTMLElement[],
+      () => Boolean(this._managing),
+      (order: string[]) => {
+        const active = this.shadowRoot?.activeElement;
+        const focusedId =
+          this._managing && active && row.contains(active)
+            ? active.closest?.<HTMLElement>("[data-id]")?.dataset.id ?? null
+            : null;
+        if (focusedId) this._pendingFocusAccId = focusedId;
+        const zid = this._zone ? String(this._zone.zone_id) : null;
+        if (this._hass && zid) {
+          changeShared(this._hass, { type: "set_zone_accessory_order", zone_id: zid, order }, (data) => {
+            data.zone_accessory_orders = { ...(data.zone_accessory_orders || {}), [zid]: order };
+          });
+        }
+        this._accSortGen += 1;
+      },
+      {
+        autoScroll: true,
+        onDrop: () => {
+          this._accSortGen += 1;
+        },
+      },
+    );
+    this._accSorter.sync();
+  };
+
+  private _bindAutoList = (el: Element | undefined): void => {
+    const list = (el as HTMLDivElement | undefined) ?? null;
+    if (list === this._autoListEl) return;
+    this._autoSorter?.destroy();
+    this._autoSorter = null;
+    this._autoListEl = list;
+    if (!list) return;
+    this._autoSorter = sortable(
+      list,
+      () => [...list.children] as HTMLElement[],
+      () => Boolean(this._managing),
+      (order: string[]) => {
+        const active = this.shadowRoot?.activeElement;
+        const focusedId =
+          this._managing && active && list.contains(active)
+            ? active.closest?.<HTMLElement>("[data-id]")?.dataset.id ?? null
+            : null;
+        if (focusedId) this._pendingFocusAutoId = focusedId;
+        if (this._hass) {
+          changeShared(this._hass, { type: "set_automation_order", order }, (data) => {
+            const baseline = (data.room_automations ?? []).map((a) => a.entity_id);
+            data.automation_order = mergeAutomationOrder(data.automation_order ?? [], order, baseline);
+          });
+        }
+        this._autoSortGen += 1;
+      },
+      {
+        handle: ".handle",
+        onDrop: () => {
+          this._autoSortGen += 1;
+        },
+      },
+    );
+    this._autoSorter.sync();
+  };
+
+  private _onPenClick = (): void => {
+    this._managing = !this._managing;
+  };
+
+  private _openGallery = (): void => {
+    if (!this._hass || !this._zone) return;
+    const zid = String(this._zone.zone_id);
+    this._trackSheet(
+      addSceneSheet(
+        this._hass,
+        { zone_id: zid, name: this._display.name },
+        {
+          view: "gallery",
+          rootView: "gallery",
+          onSheet: (sheet) => {
+            this._trackSheet(sheet);
+          },
+          isAlive: () => Boolean(this.isConnected),
+        },
+      ),
+    );
+  };
+
+  private _openAddScene = (): void => {
+    if (!this._hass || !this._zone) return;
+    const zid = String(this._zone.zone_id);
+    this._trackSheet(
+      addSceneSheet(
+        this._hass,
+        { zone_id: zid, name: this._display.name },
+        {
+          view: "hub",
+          rootView: "hub",
+          onSheet: (sheet) => {
+            this._trackSheet(sheet);
+          },
+          isAlive: () => Boolean(this.isConnected),
+        },
+      ),
+    );
+  };
+
+  private _renderAutomationRow(r: AutomationRowModel, managing: boolean, isHaSwitch: boolean): TemplateResult {
+    if (managing) {
+      return renderEditRow({
+        id: r.id,
+        icon: r.icon,
+        name: r.name,
+        badgeClass: "badge auto-ic",
+        lang: this._hass,
       });
-      card.dataset.id = plug.entity_id;
-      card.toggleAttribute("editing", managing);
-      card.tabIndex = managing ? 0 : -1;
-      card.replaceChildren(...(managing ? [makeGripHandle(undefined, this._hass)] : []));
-      acc.cards.push(card);
-      return card;
-    });
-    keepFocus(this, managing, acc.row, () => {
-      acc.row.replaceChildren(...children);
-      return acc.row;
-    });
-    acc.section.hidden = !acc.row.children.length;
-    acc.row._syncScrollNav?.();
+    }
+    const openLabel = t("routine_open_name", this._hass, { name: r.name });
+    return html`<div
+      class=${`tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}`}
+      data-id=${r.id}
+      @click=${(ev: MouseEvent) => {
+        if ((ev.target as Element | null)?.closest(".ha-sw, .run-btn")) return;
+        ev.stopPropagation();
+        this._openRoutine(r.id);
+      }}
+    >
+      <button
+        type="button"
+        class="open"
+        aria-label=${openLabel}
+        @click=${(ev: Event) => {
+          ev.stopPropagation();
+          this._openRoutine(r.id);
+        }}
+      >
+        <span class="badge auto-ic"><ha-icon class="room-ic" icon=${r.icon}></ha-icon></span>
+        <span class="meta">
+          <span class="name">${r.name}</span>
+          <span class="sub">${r.subText}</span>
+        </span>
+      </button>
+      ${r.script
+        ? html`<button
+            type="button"
+            class="run-btn"
+            title=${t("routine_run_name", this._hass, { name: r.name })}
+            aria-label=${t("routine_run_name", this._hass, { name: r.name })}
+            ?disabled=${r.off}
+            @click=${(ev: Event) => {
+              ev.stopPropagation();
+              if (!r.off) runRoutine(this._hass, r.id);
+            }}
+          >
+            <ha-icon icon="mdi:play"></ha-icon>
+          </button>`
+        : isHaSwitch
+          ? html`<ha-switch
+              class="ha-sw"
+              aria-label=${t("routine_toggle_name", this._hass, { name: r.name })}
+              .checked=${live(r.on)}
+              .disabled=${r.off}
+              ?disabled=${r.off}
+              @click=${(ev: Event) => ev.stopPropagation()}
+              @change=${(ev: Event) => {
+                const sw = ev.currentTarget as HaSwitchElement;
+                if (sw.disabled || !toggleRoutine(this._hass, r.id, sw.checked)) {
+                  sw.checked = routineOn(r.id, this._hass?.states?.[r.id]);
+                }
+              }}
+            ></ha-switch>`
+          : html`<input
+              type="checkbox"
+              class="ha-sw"
+              aria-label=${t("routine_toggle_name", this._hass, { name: r.name })}
+              .checked=${live(r.on)}
+              ?disabled=${r.off}
+              @click=${(ev: Event) => ev.stopPropagation()}
+              @change=${(ev: Event) => {
+                const sw = ev.currentTarget as HTMLInputElement;
+                if (sw.disabled || !toggleRoutine(this._hass, r.id, sw.checked)) {
+                  sw.checked = routineOn(r.id, this._hass?.states?.[r.id]);
+                }
+              }}
+            />`}
+    </div>`;
+  }
+
+  protected override render(): TemplateResult {
+    const zone = this._zone;
+    const cfg = this._roomConfig;
+    return html`<div class="body">${zone && cfg ? this._renderBody(zone, cfg) : nothing}</div>`;
+  }
+
+  private _renderBody(zone: ZoneEntry, cfg: RoomCardConfig): TemplateResult {
+    const admin = Boolean(this._hass?.user?.is_admin);
+    const managing = admin && this._managing;
+    const strip = this._strip;
+    const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
+    const accessories = this._computeAccessories(zone);
+    const { list: automations } = this._computeAutomations(zone);
+    const isHaSwitch = Boolean(typeof customElements !== "undefined" && customElements.get("ha-switch"));
+    const manageLabel = t(managing ? "room_manage_done" : "room_manage", this._hass);
+    const addLabel = t("room_create_or_add_scene", this._hass);
+    const scenesHidden = !strip || (!strip.count && !strip.admin);
+
+    return html`
+        <scenic-zha-light-bar ${ref(this._bindHeadBar)}></scenic-zha-light-bar>
+        <section ?hidden=${scenesHidden}>
+          <div class="head">
+            <h2>${t("room_scenes", this._hass)}</h2>
+            <span class="slot">
+              <span class="snav-slot" ${ref(this._bindScenesNavSlot)}></span>
+              ${admin
+                ? html`<button
+                    type="button"
+                    class=${managing ? "pen done" : "pen"}
+                    title=${manageLabel}
+                    aria-label=${manageLabel}
+                    @click=${this._onPenClick}
+                  >
+                    ${managing ? manageLabel : html`<ha-icon icon="mdi:pencil"></ha-icon>`}
+                  </button>`
+                : nothing}
+            </span>
+          </div>
+          ${strip ? strip.grid : nothing}
+          ${admin
+            ? html`<div class="scene-actions" ?hidden=${Boolean(cfg.embedded) && !managing}>
+                <button type="button" class="sc-gal" @click=${this._openGallery}>
+                  <span class="trio">
+                    ${TRIO_GRADIENTS.map((bg) => html`<span class="disc" style=${styleMap({ background: bg })}></span>`)}
+                  </span>
+                  <span>${t("room_scene_gallery", this._hass)}</span>
+                </button>
+                <button
+                  type="button"
+                  class="sc-add"
+                  title=${addLabel}
+                  aria-label=${addLabel}
+                  @click=${this._openAddScene}
+                >
+                  <ha-icon icon="mdi:plus"></ha-icon>
+                </button>
+              </div>`
+            : nothing}
+        </section>
+        ${lamps.length > 0
+          ? html`<section>
+              <div class="head">
+                <h2>${t("room_lights", this._hass)}</h2>
+                <span class="slot">
+                  <span class="snav-slot" ${ref(this._bindLightsNavSlot)}></span>
+                </span>
+              </div>
+              <div class="strip" ${ref(this._bindLightsRow)}>
+                ${repeat(
+                  lamps,
+                  (l) => l.entity_id,
+                  (l) => {
+                    const lampCfg = this._lampCfgs.get(l.entity_id) ?? null;
+                    return html`<scenic-zha-light-tile
+                      ${ref((el) => this._applyCardConfig(el, lampCfg))}
+                    ></scenic-zha-light-tile>`;
+                  },
+                )}
+              </div>
+            </section>`
+          : nothing}
+        <section ?hidden=${!accessories.length}>
+          <div class="head">
+            <h2>${t("room_accessories", this._hass)}</h2>
+            <span class="slot">
+              <span class="snav-slot" ${ref(this._bindAccNavSlot)}></span>
+            </span>
+          </div>
+          <div class="strip" ?managing=${managing} ${ref(this._bindAccList)}>
+            ${keyed(
+              this._accSortGen,
+              repeat(
+                accessories,
+                (item) => item.id,
+                (item) => {
+                  if (item.kind === "switch") {
+                    const sw = item.sw;
+                    return html`<button
+                      type="button"
+                      class="sw"
+                      data-id=${sw.entity_id}
+                      ?editing=${managing}
+                      @click=${() => {
+                        if (!this._managing) this._openSwitch(sw);
+                      }}
+                    >
+                      <span class="si"><ha-icon icon=${sw.kind === "tap_dial" ? "mdi:knob" : "mdi:light-switch"}></ha-icon></span>
+                      <span class="swn">${sw.name}</span>
+                      ${managing ? renderGripHandle(undefined, this._hass) : nothing}
+                    </button>`;
+                  }
+                  const plug = item.plug;
+                  const plugCfg = this._getPlugCfg(plug);
+                  return html`<scenic-zha-light-tile
+                    data-id=${plug.entity_id}
+                    ?editing=${managing}
+                    tabindex=${managing ? "0" : "-1"}
+                    ${ref((el) => this._applyCardConfig(el, plugCfg))}
+                  >${managing ? renderGripHandle(undefined, this._hass) : nothing}</scenic-zha-light-tile>`;
+                },
+              ),
+            )}
+          </div>
+        </section>
+        <section ?hidden=${!automations.length}>
+          <div class="head">
+            <h2>${t("room_automations", this._hass)}</h2>
+            <span class="slot"></span>
+          </div>
+          <div class="auto-list" ?managing=${managing} ${ref(this._bindAutoList)}>
+            ${keyed(
+              this._autoSortGen,
+              repeat(
+                automations,
+                (r) => r.id,
+                (r) => this._renderAutomationRow(r, managing, isHaSwitch),
+              ),
+            )}
+          </div>
+        </section>
+    `;
   }
 
   // A read-only panel: the scenes, turn-off targets, and state sync settings for a switch.
@@ -893,93 +1299,6 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
     this._trackSheet(sheet);
   }
 
-  _syncAutomations(force = false): void {
-    const box = this._autos;
-    const zone = this._zone;
-    if (!box || !zone || box.sorter?.isDragging()) return;
-    const zid = String(zone.zone_id);
-    const states = this._hass?.states ?? {};
-    const items = roomAutomationsFor(zid);
-    const ids = items.map((a) => a.entity_id);
-    const watchIds = [...new Set([...ids, ...items.flatMap((a) => summaryHelperIds(a.summary))])];
-    const pendingKey = ids.map((id) => `${id}:${routinePending.get(id)?.value ?? ""}`).join(",");
-    const localeKey = `${this._hass?.language || ""}|${this._hass?.locale?.language || ""}|${this._hass?.locale?.time_format || ""}`;
-    const changed = !this._hass || statesChanged(box.tracker, this._hass, watchIds);
-    if (!force && box.pendingKey === pendingKey && box.localeKey === localeKey && !changed) return;
-    box.pendingKey = pendingKey;
-    box.localeKey = localeKey;
-    const managing = Boolean(this._managing);
-    const list = items.map((item) => {
-      const id = item.entity_id;
-      const st = states[id];
-      const off = !st || st.state === "unavailable";
-      const on = routineOn(id, st);
-      const script = entityDomain(id) === "script";
-      const running = !off && !script && on && Number(st?.attributes?.current) > 0;
-      const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: zid, lang: this._hass });
-      const subText = off
-        ? t("state_unavailable", this._hass)
-        : script
-          ? t(on ? "routine_running" : "routine_script", this._hass)
-          : summaryText
-            ? (running ? t("routine_running_summary", this._hass, { summary: summaryText }) : summaryText)
-            : t(running ? "routine_running" : (on ? "state_on" : "state_off"), this._hass);
-      return {
-        id,
-        name: st?.attributes?.friendly_name || id,
-        icon: automationIcon(id, st, item.summary),
-        on,
-        off,
-        script,
-        subText,
-      };
-    });
-    const sig = JSON.stringify(
-      managing ? [true, list.map(({ id, name, icon }) => [id, name, icon])] : [false, list],
-    );
-    if (sig === box.sig) return;
-    box.sig = sig;
-    box.section.hidden = !list.length;
-    const children: HTMLElement[] = managing
-      ? list.map((r) => makeEditRow({ id: r.id, icon: r.icon, name: r.name, badgeClass: "badge auto-ic", lang: this._hass }))
-      : list.map((r) => {
-        const ic = haIcon(r.icon);
-        ic.classList.add("room-ic");
-        const badge = mk("span", { className: "badge auto-ic" }, ic);
-        const meta = mk(
-          "span",
-          { className: "meta" },
-          mk("span", { className: "name", textContent: r.name }),
-          mk("span", { className: "sub", textContent: r.subText }),
-        );
-        const openBtn = mk("button", { type: "button", className: "open" }, badge, meta);
-        openBtn.setAttribute("aria-label", t("routine_open_name", this._hass, { name: r.name }));
-        openBtn.addEventListener("click", (ev: Event) => { ev.stopPropagation(); this._openRoutine(r.id); });
-        const ctrl = makeRoutineControl({
-          id: r.id,
-          isScript: r.script,
-          getHass: () => this._hass,
-          ...(r.script ? { title: t("routine_run_name", this._hass, { name: r.name }) } : {}),
-          lang: this._hass,
-        });
-        ctrl.setAttribute("aria-label", t(r.script ? "routine_run_name" : "routine_toggle_name", this._hass, { name: r.name }));
-        if (!r.script) (ctrl as HaSwitchElement).checked = r.on;
-        ctrl.disabled = r.off;
-        const tile = mk("div", { className: `tl${r.on ? " on" : ""}${r.off ? " unavailable" : ""}` }, openBtn, ctrl);
-        tile.dataset.id = r.id;
-        tile.addEventListener("click", (ev: MouseEvent) => {
-          if ((ev.target as Element | null)?.closest(".ha-sw, .run-btn")) return;
-          ev.stopPropagation();
-          this._openRoutine(r.id);
-        });
-        return tile;
-      });
-    keepFocus(this, managing, box.list, () => {
-      box.list.replaceChildren(...children);
-      return box.list;
-    });
-  }
-
   _openRoutine(entityId: string): void {
     if (!this._zone) return;
     const routine = document.createElement("scenic-zha-routine") as HTMLElement & RoutineCardLike & {
@@ -996,4 +1315,4 @@ class ScenicZhaRoom extends ScenicZhaCard implements SceneStripHolder, SharedCar
   }
 }
 
-export { EDIT_ROW_CSS, ScenicZhaRoom, makeEditRow, watchRoomEntities };
+export { EDIT_ROW_CSS, ScenicZhaRoom, renderEditRow, renderGripHandle, watchRoomEntities };

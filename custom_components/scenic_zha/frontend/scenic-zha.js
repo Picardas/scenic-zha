@@ -1,3029 +1,49 @@
 // GENERATED FILE — do not edit directly.
 // Edit modules under frontend/src/ and run `npm run build:frontend`.
-"use strict";
-(() => {
-  // node_modules/@lit/reactive-element/css-tag.js
-  /**
-   * @license
-   * Copyright 2019 Google LLC
-   * SPDX-License-Identifier: BSD-3-Clause
-   */
-  var t = globalThis;
-  var e = t.ShadowRoot && (void 0 === t.ShadyCSS || t.ShadyCSS.nativeShadow) && "adoptedStyleSheets" in Document.prototype && "replace" in CSSStyleSheet.prototype;
-  var s = /* @__PURE__ */ Symbol();
-  var o = /* @__PURE__ */ new WeakMap();
-  var n = class {
-    constructor(t6, e5, o6) {
-      if (this._$cssResult$ = true, o6 !== s) throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");
-      this.cssText = t6, this.t = e5;
-    }
-    get styleSheet() {
-      let t6 = this.o;
-      const s4 = this.t;
-      if (e && void 0 === t6) {
-        const e5 = void 0 !== s4 && 1 === s4.length;
-        e5 && (t6 = o.get(s4)), void 0 === t6 && ((this.o = t6 = new CSSStyleSheet()).replaceSync(this.cssText), e5 && o.set(s4, t6));
-      }
-      return t6;
-    }
-    toString() {
-      return this.cssText;
-    }
-  };
-  var r = (t6) => new n("string" == typeof t6 ? t6 : t6 + "", void 0, s);
-  var i = (t6, ...e5) => {
-    const o6 = 1 === t6.length ? t6[0] : e5.reduce((e6, s4, o7) => e6 + ((t7) => {
-      if (true === t7._$cssResult$) return t7.cssText;
-      if ("number" == typeof t7) return t7;
-      throw Error("Value passed to 'css' function must be a 'css' function result: " + t7 + ". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.");
-    })(s4) + t6[o7 + 1], t6[0]);
-    return new n(o6, t6, s);
-  };
-  var S = (s4, o6) => {
-    if (e) s4.adoptedStyleSheets = o6.map((t6) => t6 instanceof CSSStyleSheet ? t6 : t6.styleSheet);
-    else for (const e5 of o6) {
-      const o7 = document.createElement("style"), n5 = t.litNonce;
-      void 0 !== n5 && o7.setAttribute("nonce", n5), o7.textContent = e5.cssText, s4.appendChild(o7);
-    }
-  };
-  var c = e ? (t6) => t6 : (t6) => t6 instanceof CSSStyleSheet ? ((t7) => {
-    let e5 = "";
-    for (const s4 of t7.cssRules) e5 += s4.cssText;
-    return r(e5);
-  })(t6) : t6;
-
-  // node_modules/@lit/reactive-element/reactive-element.js
-  /**
-   * @license
-   * Copyright 2017 Google LLC
-   * SPDX-License-Identifier: BSD-3-Clause
-   */
-  var { is: i2, defineProperty: e2, getOwnPropertyDescriptor: h, getOwnPropertyNames: r2, getOwnPropertySymbols: o2, getPrototypeOf: n2 } = Object;
-  var a = globalThis;
-  var c2 = a.trustedTypes;
-  var l = c2 ? c2.emptyScript : "";
-  var p = a.reactiveElementPolyfillSupport;
-  var d = (t6, s4) => t6;
-  var u = { toAttribute(t6, s4) {
-    switch (s4) {
-      case Boolean:
-        t6 = t6 ? l : null;
-        break;
-      case Object:
-      case Array:
-        t6 = null == t6 ? t6 : JSON.stringify(t6);
-    }
-    return t6;
-  }, fromAttribute(t6, s4) {
-    let i7 = t6;
-    switch (s4) {
-      case Boolean:
-        i7 = null !== t6;
-        break;
-      case Number:
-        i7 = null === t6 ? null : Number(t6);
-        break;
-      case Object:
-      case Array:
-        try {
-          i7 = JSON.parse(t6);
-        } catch (t7) {
-          i7 = null;
-        }
-    }
-    return i7;
-  } };
-  var f = (t6, s4) => !i2(t6, s4);
-  var b = { attribute: true, type: String, converter: u, reflect: false, useDefault: false, hasChanged: f };
-  Symbol.metadata ??= /* @__PURE__ */ Symbol("metadata"), a.litPropertyMetadata ??= /* @__PURE__ */ new WeakMap();
-  var y = class extends HTMLElement {
-    static addInitializer(t6) {
-      this._$Ei(), (this.l ??= []).push(t6);
-    }
-    static get observedAttributes() {
-      return this.finalize(), this._$Eh && [...this._$Eh.keys()];
-    }
-    static createProperty(t6, s4 = b) {
-      if (s4.state && (s4.attribute = false), this._$Ei(), this.prototype.hasOwnProperty(t6) && ((s4 = Object.create(s4)).wrapped = true), this.elementProperties.set(t6, s4), !s4.noAccessor) {
-        const i7 = /* @__PURE__ */ Symbol(), h3 = this.getPropertyDescriptor(t6, i7, s4);
-        void 0 !== h3 && e2(this.prototype, t6, h3);
-      }
-    }
-    static getPropertyDescriptor(t6, s4, i7) {
-      const { get: e5, set: r5 } = h(this.prototype, t6) ?? { get() {
-        return this[s4];
-      }, set(t7) {
-        this[s4] = t7;
-      } };
-      return { get: e5, set(s5) {
-        const h3 = e5?.call(this);
-        r5?.call(this, s5), this.requestUpdate(t6, h3, i7);
-      }, configurable: true, enumerable: true };
-    }
-    static getPropertyOptions(t6) {
-      return this.elementProperties.get(t6) ?? b;
-    }
-    static _$Ei() {
-      if (this.hasOwnProperty(d("elementProperties"))) return;
-      const t6 = n2(this);
-      t6.finalize(), void 0 !== t6.l && (this.l = [...t6.l]), this.elementProperties = new Map(t6.elementProperties);
-    }
-    static finalize() {
-      if (this.hasOwnProperty(d("finalized"))) return;
-      if (this.finalized = true, this._$Ei(), this.hasOwnProperty(d("properties"))) {
-        const t7 = this.properties, s4 = [...r2(t7), ...o2(t7)];
-        for (const i7 of s4) this.createProperty(i7, t7[i7]);
-      }
-      const t6 = this[Symbol.metadata];
-      if (null !== t6) {
-        const s4 = litPropertyMetadata.get(t6);
-        if (void 0 !== s4) for (const [t7, i7] of s4) this.elementProperties.set(t7, i7);
-      }
-      this._$Eh = /* @__PURE__ */ new Map();
-      for (const [t7, s4] of this.elementProperties) {
-        const i7 = this._$Eu(t7, s4);
-        void 0 !== i7 && this._$Eh.set(i7, t7);
-      }
-      this.elementStyles = this.finalizeStyles(this.styles);
-    }
-    static finalizeStyles(s4) {
-      const i7 = [];
-      if (Array.isArray(s4)) {
-        const e5 = new Set(s4.flat(1 / 0).reverse());
-        for (const s5 of e5) i7.unshift(c(s5));
-      } else void 0 !== s4 && i7.push(c(s4));
-      return i7;
-    }
-    static _$Eu(t6, s4) {
-      const i7 = s4.attribute;
-      return false === i7 ? void 0 : "string" == typeof i7 ? i7 : "string" == typeof t6 ? t6.toLowerCase() : void 0;
-    }
-    constructor() {
-      super(), this._$Ep = void 0, this.isUpdatePending = false, this.hasUpdated = false, this._$Em = null, this._$Ev();
-    }
-    _$Ev() {
-      this._$ES = new Promise((t6) => this.enableUpdating = t6), this._$AL = /* @__PURE__ */ new Map(), this._$E_(), this.requestUpdate(), this.constructor.l?.forEach((t6) => t6(this));
-    }
-    addController(t6) {
-      (this._$EO ??= /* @__PURE__ */ new Set()).add(t6), void 0 !== this.renderRoot && this.isConnected && t6.hostConnected?.();
-    }
-    removeController(t6) {
-      this._$EO?.delete(t6);
-    }
-    _$E_() {
-      const t6 = /* @__PURE__ */ new Map(), s4 = this.constructor.elementProperties;
-      for (const i7 of s4.keys()) this.hasOwnProperty(i7) && (t6.set(i7, this[i7]), delete this[i7]);
-      t6.size > 0 && (this._$Ep = t6);
-    }
-    createRenderRoot() {
-      const t6 = this.shadowRoot ?? this.attachShadow(this.constructor.shadowRootOptions);
-      return S(t6, this.constructor.elementStyles), t6;
-    }
-    connectedCallback() {
-      this.renderRoot ??= this.createRenderRoot(), this.enableUpdating(true), this._$EO?.forEach((t6) => t6.hostConnected?.());
-    }
-    enableUpdating(t6) {
-    }
-    disconnectedCallback() {
-      this._$EO?.forEach((t6) => t6.hostDisconnected?.());
-    }
-    attributeChangedCallback(t6, s4, i7) {
-      this._$AK(t6, i7);
-    }
-    _$ET(t6, s4) {
-      const i7 = this.constructor.elementProperties.get(t6), e5 = this.constructor._$Eu(t6, i7);
-      if (void 0 !== e5 && true === i7.reflect) {
-        const h3 = (void 0 !== i7.converter?.toAttribute ? i7.converter : u).toAttribute(s4, i7.type);
-        this._$Em = t6, null == h3 ? this.removeAttribute(e5) : this.setAttribute(e5, h3), this._$Em = null;
-      }
-    }
-    _$AK(t6, s4) {
-      const i7 = this.constructor, e5 = i7._$Eh.get(t6);
-      if (void 0 !== e5 && this._$Em !== e5) {
-        const t7 = i7.getPropertyOptions(e5), h3 = "function" == typeof t7.converter ? { fromAttribute: t7.converter } : void 0 !== t7.converter?.fromAttribute ? t7.converter : u;
-        this._$Em = e5;
-        const r5 = h3.fromAttribute(s4, t7.type);
-        this[e5] = r5 ?? this._$Ej?.get(e5) ?? r5, this._$Em = null;
-      }
-    }
-    requestUpdate(t6, s4, i7, e5 = false, h3) {
-      if (void 0 !== t6) {
-        const r5 = this.constructor;
-        if (false === e5 && (h3 = this[t6]), i7 ??= r5.getPropertyOptions(t6), !((i7.hasChanged ?? f)(h3, s4) || i7.useDefault && i7.reflect && h3 === this._$Ej?.get(t6) && !this.hasAttribute(r5._$Eu(t6, i7)))) return;
-        this.C(t6, s4, i7);
-      }
-      false === this.isUpdatePending && (this._$ES = this._$EP());
-    }
-    C(t6, s4, { useDefault: i7, reflect: e5, wrapped: h3 }, r5) {
-      i7 && !(this._$Ej ??= /* @__PURE__ */ new Map()).has(t6) && (this._$Ej.set(t6, r5 ?? s4 ?? this[t6]), true !== h3 || void 0 !== r5) || (this._$AL.has(t6) || (this.hasUpdated || i7 || (s4 = void 0), this._$AL.set(t6, s4)), true === e5 && this._$Em !== t6 && (this._$Eq ??= /* @__PURE__ */ new Set()).add(t6));
-    }
-    async _$EP() {
-      this.isUpdatePending = true;
-      try {
-        await this._$ES;
-      } catch (t7) {
-        Promise.reject(t7);
-      }
-      const t6 = this.scheduleUpdate();
-      return null != t6 && await t6, !this.isUpdatePending;
-    }
-    scheduleUpdate() {
-      return this.performUpdate();
-    }
-    performUpdate() {
-      if (!this.isUpdatePending) return;
-      if (!this.hasUpdated) {
-        if (this.renderRoot ??= this.createRenderRoot(), this._$Ep) {
-          for (const [t8, s5] of this._$Ep) this[t8] = s5;
-          this._$Ep = void 0;
-        }
-        const t7 = this.constructor.elementProperties;
-        if (t7.size > 0) for (const [s5, i7] of t7) {
-          const { wrapped: t8 } = i7, e5 = this[s5];
-          true !== t8 || this._$AL.has(s5) || void 0 === e5 || this.C(s5, void 0, i7, e5);
-        }
-      }
-      let t6 = false;
-      const s4 = this._$AL;
-      try {
-        t6 = this.shouldUpdate(s4), t6 ? (this.willUpdate(s4), this._$EO?.forEach((t7) => t7.hostUpdate?.()), this.update(s4)) : this._$EM();
-      } catch (s5) {
-        throw t6 = false, this._$EM(), s5;
-      }
-      t6 && this._$AE(s4);
-    }
-    willUpdate(t6) {
-    }
-    _$AE(t6) {
-      this._$EO?.forEach((t7) => t7.hostUpdated?.()), this.hasUpdated || (this.hasUpdated = true, this.firstUpdated(t6)), this.updated(t6);
-    }
-    _$EM() {
-      this._$AL = /* @__PURE__ */ new Map(), this.isUpdatePending = false;
-    }
-    get updateComplete() {
-      return this.getUpdateComplete();
-    }
-    getUpdateComplete() {
-      return this._$ES;
-    }
-    shouldUpdate(t6) {
-      return true;
-    }
-    update(t6) {
-      this._$Eq &&= this._$Eq.forEach((t7) => this._$ET(t7, this[t7])), this._$EM();
-    }
-    updated(t6) {
-    }
-    firstUpdated(t6) {
-    }
-  };
-  y.elementStyles = [], y.shadowRootOptions = { mode: "open" }, y[d("elementProperties")] = /* @__PURE__ */ new Map(), y[d("finalized")] = /* @__PURE__ */ new Map(), p?.({ ReactiveElement: y }), (a.reactiveElementVersions ??= []).push("2.1.2");
-
-  // node_modules/lit-html/lit-html.js
-  /**
-   * @license
-   * Copyright 2017 Google LLC
-   * SPDX-License-Identifier: BSD-3-Clause
-   */
-  var t2 = globalThis;
-  var i3 = (t6) => t6;
-  var s2 = t2.trustedTypes;
-  var e3 = s2 ? s2.createPolicy("lit-html", { createHTML: (t6) => t6 }) : void 0;
-  var h2 = "$lit$";
-  var o3 = `lit$${Math.random().toFixed(9).slice(2)}$`;
-  var n3 = "?" + o3;
-  var r3 = `<${n3}>`;
-  var l2 = document;
-  var c3 = () => l2.createComment("");
-  var a2 = (t6) => null === t6 || "object" != typeof t6 && "function" != typeof t6;
-  var u2 = Array.isArray;
-  var d2 = (t6) => u2(t6) || "function" == typeof t6?.[Symbol.iterator];
-  var f2 = "[ 	\n\f\r]";
-  var v = /<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g;
-  var _ = /-->/g;
-  var m = />/g;
-  var p2 = RegExp(`>|${f2}(?:([^\\s"'>=/]+)(${f2}*=${f2}*(?:[^ 	
-\f\r"'\`<>=]|("|')|))|$)`, "g");
-  var g = /'/g;
-  var $ = /"/g;
-  var y2 = /^(?:script|style|textarea|title)$/i;
-  var x = (t6) => (i7, ...s4) => ({ _$litType$: t6, strings: i7, values: s4 });
-  var b2 = x(1);
-  var w = x(2);
-  var T = x(3);
-  var E = /* @__PURE__ */ Symbol.for("lit-noChange");
-  var A = /* @__PURE__ */ Symbol.for("lit-nothing");
-  var C = /* @__PURE__ */ new WeakMap();
-  var P = l2.createTreeWalker(l2, 129);
-  function V(t6, i7) {
-    if (!u2(t6) || !t6.hasOwnProperty("raw")) throw Error("invalid template strings array");
-    return void 0 !== e3 ? e3.createHTML(i7) : i7;
-  }
-  var N = (t6, i7) => {
-    const s4 = t6.length - 1, e5 = [];
-    let n5, l4 = 2 === i7 ? "<svg>" : 3 === i7 ? "<math>" : "", c4 = v;
-    for (let i8 = 0; i8 < s4; i8++) {
-      const s5 = t6[i8];
-      let a3, u3, d3 = -1, f3 = 0;
-      for (; f3 < s5.length && (c4.lastIndex = f3, u3 = c4.exec(s5), null !== u3); ) f3 = c4.lastIndex, c4 === v ? "!--" === u3[1] ? c4 = _ : void 0 !== u3[1] ? c4 = m : void 0 !== u3[2] ? (y2.test(u3[2]) && (n5 = RegExp("</" + u3[2], "g")), c4 = p2) : void 0 !== u3[3] && (c4 = p2) : c4 === p2 ? ">" === u3[0] ? (c4 = n5 ?? v, d3 = -1) : void 0 === u3[1] ? d3 = -2 : (d3 = c4.lastIndex - u3[2].length, a3 = u3[1], c4 = void 0 === u3[3] ? p2 : '"' === u3[3] ? $ : g) : c4 === $ || c4 === g ? c4 = p2 : c4 === _ || c4 === m ? c4 = v : (c4 = p2, n5 = void 0);
-      const x2 = c4 === p2 && t6[i8 + 1].startsWith("/>") ? " " : "";
-      l4 += c4 === v ? s5 + r3 : d3 >= 0 ? (e5.push(a3), s5.slice(0, d3) + h2 + s5.slice(d3) + o3 + x2) : s5 + o3 + (-2 === d3 ? i8 : x2);
-    }
-    return [V(t6, l4 + (t6[s4] || "<?>") + (2 === i7 ? "</svg>" : 3 === i7 ? "</math>" : "")), e5];
-  };
-  var S2 = class _S {
-    constructor({ strings: t6, _$litType$: i7 }, e5) {
-      let r5;
-      this.parts = [];
-      let l4 = 0, a3 = 0;
-      const u3 = t6.length - 1, d3 = this.parts, [f3, v2] = N(t6, i7);
-      if (this.el = _S.createElement(f3, e5), P.currentNode = this.el.content, 2 === i7 || 3 === i7) {
-        const t7 = this.el.content.firstChild;
-        t7.replaceWith(...t7.childNodes);
-      }
-      for (; null !== (r5 = P.nextNode()) && d3.length < u3; ) {
-        if (1 === r5.nodeType) {
-          if (r5.hasAttributes()) for (const t7 of r5.getAttributeNames()) if (t7.endsWith(h2)) {
-            const i8 = v2[a3++], s4 = r5.getAttribute(t7).split(o3), e6 = /([.?@])?(.*)/.exec(i8);
-            d3.push({ type: 1, index: l4, name: e6[2], strings: s4, ctor: "." === e6[1] ? I : "?" === e6[1] ? L : "@" === e6[1] ? z : H }), r5.removeAttribute(t7);
-          } else t7.startsWith(o3) && (d3.push({ type: 6, index: l4 }), r5.removeAttribute(t7));
-          if (y2.test(r5.tagName)) {
-            const t7 = r5.textContent.split(o3), i8 = t7.length - 1;
-            if (i8 > 0) {
-              r5.textContent = s2 ? s2.emptyScript : "";
-              for (let s4 = 0; s4 < i8; s4++) r5.append(t7[s4], c3()), P.nextNode(), d3.push({ type: 2, index: ++l4 });
-              r5.append(t7[i8], c3());
-            }
-          }
-        } else if (8 === r5.nodeType) if (r5.data === n3) d3.push({ type: 2, index: l4 });
-        else {
-          let t7 = -1;
-          for (; -1 !== (t7 = r5.data.indexOf(o3, t7 + 1)); ) d3.push({ type: 7, index: l4 }), t7 += o3.length - 1;
-        }
-        l4++;
-      }
-    }
-    static createElement(t6, i7) {
-      const s4 = l2.createElement("template");
-      return s4.innerHTML = t6, s4;
-    }
-  };
-  function M(t6, i7, s4 = t6, e5) {
-    if (i7 === E) return i7;
-    let h3 = void 0 !== e5 ? s4._$Co?.[e5] : s4._$Cl;
-    const o6 = a2(i7) ? void 0 : i7._$litDirective$;
-    return h3?.constructor !== o6 && (h3?._$AO?.(false), void 0 === o6 ? h3 = void 0 : (h3 = new o6(t6), h3._$AT(t6, s4, e5)), void 0 !== e5 ? (s4._$Co ??= [])[e5] = h3 : s4._$Cl = h3), void 0 !== h3 && (i7 = M(t6, h3._$AS(t6, i7.values), h3, e5)), i7;
-  }
-  var R = class {
-    constructor(t6, i7) {
-      this._$AV = [], this._$AN = void 0, this._$AD = t6, this._$AM = i7;
-    }
-    get parentNode() {
-      return this._$AM.parentNode;
-    }
-    get _$AU() {
-      return this._$AM._$AU;
-    }
-    u(t6) {
-      const { el: { content: i7 }, parts: s4 } = this._$AD, e5 = (t6?.creationScope ?? l2).importNode(i7, true);
-      P.currentNode = e5;
-      let h3 = P.nextNode(), o6 = 0, n5 = 0, r5 = s4[0];
-      for (; void 0 !== r5; ) {
-        if (o6 === r5.index) {
-          let i8;
-          2 === r5.type ? i8 = new k(h3, h3.nextSibling, this, t6) : 1 === r5.type ? i8 = new r5.ctor(h3, r5.name, r5.strings, this, t6) : 6 === r5.type && (i8 = new Z(h3, this, t6)), this._$AV.push(i8), r5 = s4[++n5];
-        }
-        o6 !== r5?.index && (h3 = P.nextNode(), o6++);
-      }
-      return P.currentNode = l2, e5;
-    }
-    p(t6) {
-      let i7 = 0;
-      for (const s4 of this._$AV) void 0 !== s4 && (void 0 !== s4.strings ? (s4._$AI(t6, s4, i7), i7 += s4.strings.length - 2) : s4._$AI(t6[i7])), i7++;
-    }
-  };
-  var k = class _k {
-    get _$AU() {
-      return this._$AM?._$AU ?? this._$Cv;
-    }
-    constructor(t6, i7, s4, e5) {
-      this.type = 2, this._$AH = A, this._$AN = void 0, this._$AA = t6, this._$AB = i7, this._$AM = s4, this.options = e5, this._$Cv = e5?.isConnected ?? true;
-    }
-    get parentNode() {
-      let t6 = this._$AA.parentNode;
-      const i7 = this._$AM;
-      return void 0 !== i7 && 11 === t6?.nodeType && (t6 = i7.parentNode), t6;
-    }
-    get startNode() {
-      return this._$AA;
-    }
-    get endNode() {
-      return this._$AB;
-    }
-    _$AI(t6, i7 = this) {
-      t6 = M(this, t6, i7), a2(t6) ? t6 === A || null == t6 || "" === t6 ? (this._$AH !== A && this._$AR(), this._$AH = A) : t6 !== this._$AH && t6 !== E && this._(t6) : void 0 !== t6._$litType$ ? this.$(t6) : void 0 !== t6.nodeType ? this.T(t6) : d2(t6) ? this.k(t6) : this._(t6);
-    }
-    O(t6) {
-      return this._$AA.parentNode.insertBefore(t6, this._$AB);
-    }
-    T(t6) {
-      this._$AH !== t6 && (this._$AR(), this._$AH = this.O(t6));
-    }
-    _(t6) {
-      this._$AH !== A && a2(this._$AH) ? this._$AA.nextSibling.data = t6 : this.T(l2.createTextNode(t6)), this._$AH = t6;
-    }
-    $(t6) {
-      const { values: i7, _$litType$: s4 } = t6, e5 = "number" == typeof s4 ? this._$AC(t6) : (void 0 === s4.el && (s4.el = S2.createElement(V(s4.h, s4.h[0]), this.options)), s4);
-      if (this._$AH?._$AD === e5) this._$AH.p(i7);
-      else {
-        const t7 = new R(e5, this), s5 = t7.u(this.options);
-        t7.p(i7), this.T(s5), this._$AH = t7;
-      }
-    }
-    _$AC(t6) {
-      let i7 = C.get(t6.strings);
-      return void 0 === i7 && C.set(t6.strings, i7 = new S2(t6)), i7;
-    }
-    k(t6) {
-      u2(this._$AH) || (this._$AH = [], this._$AR());
-      const i7 = this._$AH;
-      let s4, e5 = 0;
-      for (const h3 of t6) e5 === i7.length ? i7.push(s4 = new _k(this.O(c3()), this.O(c3()), this, this.options)) : s4 = i7[e5], s4._$AI(h3), e5++;
-      e5 < i7.length && (this._$AR(s4 && s4._$AB.nextSibling, e5), i7.length = e5);
-    }
-    _$AR(t6 = this._$AA.nextSibling, s4) {
-      for (this._$AP?.(false, true, s4); t6 !== this._$AB; ) {
-        const s5 = i3(t6).nextSibling;
-        i3(t6).remove(), t6 = s5;
-      }
-    }
-    setConnected(t6) {
-      void 0 === this._$AM && (this._$Cv = t6, this._$AP?.(t6));
-    }
-  };
-  var H = class {
-    get tagName() {
-      return this.element.tagName;
-    }
-    get _$AU() {
-      return this._$AM._$AU;
-    }
-    constructor(t6, i7, s4, e5, h3) {
-      this.type = 1, this._$AH = A, this._$AN = void 0, this.element = t6, this.name = i7, this._$AM = e5, this.options = h3, s4.length > 2 || "" !== s4[0] || "" !== s4[1] ? (this._$AH = Array(s4.length - 1).fill(new String()), this.strings = s4) : this._$AH = A;
-    }
-    _$AI(t6, i7 = this, s4, e5) {
-      const h3 = this.strings;
-      let o6 = false;
-      if (void 0 === h3) t6 = M(this, t6, i7, 0), o6 = !a2(t6) || t6 !== this._$AH && t6 !== E, o6 && (this._$AH = t6);
-      else {
-        const e6 = t6;
-        let n5, r5;
-        for (t6 = h3[0], n5 = 0; n5 < h3.length - 1; n5++) r5 = M(this, e6[s4 + n5], i7, n5), r5 === E && (r5 = this._$AH[n5]), o6 ||= !a2(r5) || r5 !== this._$AH[n5], r5 === A ? t6 = A : t6 !== A && (t6 += (r5 ?? "") + h3[n5 + 1]), this._$AH[n5] = r5;
-      }
-      o6 && !e5 && this.j(t6);
-    }
-    j(t6) {
-      t6 === A ? this.element.removeAttribute(this.name) : this.element.setAttribute(this.name, t6 ?? "");
-    }
-  };
-  var I = class extends H {
-    constructor() {
-      super(...arguments), this.type = 3;
-    }
-    j(t6) {
-      this.element[this.name] = t6 === A ? void 0 : t6;
-    }
-  };
-  var L = class extends H {
-    constructor() {
-      super(...arguments), this.type = 4;
-    }
-    j(t6) {
-      this.element.toggleAttribute(this.name, !!t6 && t6 !== A);
-    }
-  };
-  var z = class extends H {
-    constructor(t6, i7, s4, e5, h3) {
-      super(t6, i7, s4, e5, h3), this.type = 5;
-    }
-    _$AI(t6, i7 = this) {
-      if ((t6 = M(this, t6, i7, 0) ?? A) === E) return;
-      const s4 = this._$AH, e5 = t6 === A && s4 !== A || t6.capture !== s4.capture || t6.once !== s4.once || t6.passive !== s4.passive, h3 = t6 !== A && (s4 === A || e5);
-      e5 && this.element.removeEventListener(this.name, this, s4), h3 && this.element.addEventListener(this.name, this, t6), this._$AH = t6;
-    }
-    handleEvent(t6) {
-      "function" == typeof this._$AH ? this._$AH.call(this.options?.host ?? this.element, t6) : this._$AH.handleEvent(t6);
-    }
-  };
-  var Z = class {
-    constructor(t6, i7, s4) {
-      this.element = t6, this.type = 6, this._$AN = void 0, this._$AM = i7, this.options = s4;
-    }
-    get _$AU() {
-      return this._$AM._$AU;
-    }
-    _$AI(t6) {
-      M(this, t6);
-    }
-  };
-  var j = { M: h2, P: o3, A: n3, C: 1, L: N, R, D: d2, V: M, I: k, H, N: L, U: z, B: I, F: Z };
-  var B = t2.litHtmlPolyfillSupport;
-  B?.(S2, k), (t2.litHtmlVersions ??= []).push("3.3.3");
-  var D = (t6, i7, s4) => {
-    const e5 = s4?.renderBefore ?? i7;
-    let h3 = e5._$litPart$;
-    if (void 0 === h3) {
-      const t7 = s4?.renderBefore ?? null;
-      e5._$litPart$ = h3 = new k(i7.insertBefore(c3(), t7), t7, void 0, s4 ?? {});
-    }
-    return h3._$AI(t6), h3;
-  };
-
-  // node_modules/lit-element/lit-element.js
-  /**
-   * @license
-   * Copyright 2017 Google LLC
-   * SPDX-License-Identifier: BSD-3-Clause
-   */
-  var s3 = globalThis;
-  var i4 = class extends y {
-    constructor() {
-      super(...arguments), this.renderOptions = { host: this }, this._$Do = void 0;
-    }
-    createRenderRoot() {
-      const t6 = super.createRenderRoot();
-      return this.renderOptions.renderBefore ??= t6.firstChild, t6;
-    }
-    update(t6) {
-      const r5 = this.render();
-      this.hasUpdated || (this.renderOptions.isConnected = this.isConnected), super.update(t6), this._$Do = D(r5, this.renderRoot, this.renderOptions);
-    }
-    connectedCallback() {
-      super.connectedCallback(), this._$Do?.setConnected(true);
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback(), this._$Do?.setConnected(false);
-    }
-    render() {
-      return E;
-    }
-  };
-  i4._$litElement$ = true, i4["finalized"] = true, s3.litElementHydrateSupport?.({ LitElement: i4 });
-  var o4 = s3.litElementPolyfillSupport;
-  o4?.({ LitElement: i4 });
-  (s3.litElementVersions ??= []).push("4.2.2");
-
-  // node_modules/lit-html/is-server.js
-  /**
-   * @license
-   * Copyright 2022 Google LLC
-   * SPDX-License-Identifier: BSD-3-Clause
-   */
-
-  // frontend/src/colors.ts
-  var AMBER = [255, 193, 7];
-  var DEFAULT_WARM_MIREDS = 370;
-  var CT_MIN_KELVIN = 2e3;
-  var CT_MAX_KELVIN = 6500;
-  var CT_HARD_MIN_KELVIN = 1e3;
-  var CT_HARD_MAX_KELVIN = 2e4;
-  var PLANCKIAN_MAX_KELVIN = 25e3;
-  var PLANCKIAN_KANG_MIN_KELVIN = 1667;
-  var LOW_PLANCKIAN_XY = [
-    [1e3, 0.6528, 0.3445],
-    [1100, 0.6383, 0.3567],
-    [1200, 0.625, 0.3675],
-    [1300, 0.6119, 0.3772],
-    [1400, 0.5987, 0.3858],
-    [1500, 0.5857, 0.3931],
-    [1600, 0.5732, 0.3993],
-    [1667, 0.564638, 0.402887]
-  ];
-  function cleanRgb(c4) {
-    if (!Array.isArray(c4) || c4.length < 3) return null;
-    const out = [0, 1, 2].map((i7) => Number(c4[i7]));
-    return out.every(Number.isFinite) ? out.map((n5) => Math.max(0, Math.min(255, Math.round(n5)))) : null;
-  }
-  function rgbToHsv(rgb) {
-    const [r5, g2, b3] = rgb;
-    const v2 = Math.max(r5, g2, b3);
-    const c4 = v2 - Math.min(r5, g2, b3);
-    const sector = c4 && (v2 === r5 ? (g2 - b3) / c4 : v2 === g2 ? 2 + (b3 - r5) / c4 : 4 + (r5 - g2) / c4);
-    return [60 * (sector < 0 ? sector + 6 : sector), v2 && c4 / v2, v2];
-  }
-  function hsvToRgb(h3, s4, v2) {
-    const hue = (h3 % 360 + 360) % 360;
-    const channel = (n5) => {
-      const k2 = (n5 + hue / 60) % 6;
-      return Math.round(v2 - v2 * s4 * Math.max(Math.min(k2, 4 - k2, 1), 0));
-    };
-    return [channel(5), channel(3), channel(1)];
-  }
-  function shownColour(rgb) {
-    const clean = cleanRgb(rgb);
-    if (!clean) return AMBER;
-    const [h3, rawS, rawV] = rgbToHsv(clean);
-    if (rawS < 0.1) {
-      const t6 = Math.max(0, Math.min(1, (clean[0] - clean[2]) / 255 / 0.12));
-      return t6 < 0.35 ? hsvToRgb(205, 0.2 + 0.2 * (0.35 - t6) / 0.35, 242) : hsvToRgb(46, 0.18 + 0.3 * t6, 245);
-    }
-    let s4 = rawS;
-    let v2 = rawV;
-    if (s4 < 0.4) s4 = 0.4 + (s4 - 0.1) * 0.35;
-    else {
-      s4 = Math.min(1, Math.pow(s4, 1.35) + 0.04);
-      v2 = Math.round(v2 * (0.95 + 0.05 * (1 - s4)));
-    }
-    return hsvToRgb((h3 + 360) % 360, s4, v2);
-  }
-  function shiftHue(rgb, deg) {
-    const base = shownColour(rgb);
-    const [h3, s4, v2] = rgbToHsv(base);
-    return hsvToRgb(h3 + deg, s4 > 0.08 ? Math.max(s4, 0.25) : s4, v2);
-  }
-  function rawShiftHue(rgb, deg) {
-    const [h3, s4, v2] = rgbToHsv(rgb);
-    return hsvToRgb(h3 + deg, s4, v2);
-  }
-  function coloursDiffer(a3, b3) {
-    const [ha, sa] = rgbToHsv(a3);
-    const [hb, sb] = rgbToHsv(b3);
-    const dh = Math.min(Math.abs(ha - hb), 360 - Math.abs(ha - hb));
-    return sa >= 0.15 && sb >= 0.15 && dh >= 24 || Math.abs(sa - sb) >= 0.35;
-  }
-  function paletteColoursDiffer(a3, b3) {
-    return Math.max(Math.abs(a3[0] - b3[0]), Math.abs(a3[1] - b3[1]), Math.abs(a3[2] - b3[2])) > 18;
-  }
-  function distinctShownColours(rgbs, max = 4, differ = coloursDiffer) {
-    const out = [];
-    for (const raw of rgbs || []) {
-      const rgb = cleanRgb(raw);
-      if (!rgb) continue;
-      const shown = shownColour(rgb);
-      if (out.every((prev) => differ(shown, prev))) {
-        out.push(shown);
-        if (out.length >= max) break;
-      }
-    }
-    return out;
-  }
-  function miredsToRgb(mireds) {
-    const valid = Number.isFinite(mireds) && mireds > 0 ? mireds : DEFAULT_WARM_MIREDS;
-    return kelvinToRgb(1e6 / valid);
-  }
-  function swatchRgbColors(swatch) {
-    if (Array.isArray(swatch?.xy_colors) && swatch.xy_colors.length) {
-      const rgbs = swatch.xy_colors.map((xy) => xyToRgb(xy)).filter((c4) => c4 !== null);
-      if (rgbs.length) return rgbs;
-    }
-    const rawCt = swatch?.color_temperature;
-    if (rawCt && typeof rawCt === "object") {
-      const k2 = Number(rawCt.kelvin);
-      if (Number.isFinite(k2) && k2 > 0) return [kelvinToRgb(k2)];
-    }
-    return [miredsToRgb(DEFAULT_WARM_MIREDS)];
-  }
-  function sceneRgbColors(scene) {
-    if (!scene) return [miredsToRgb(DEFAULT_WARM_MIREDS)];
-    if (scene.kind === "smart") {
-      return scene.slot_swatch ? swatchRgbColors(scene.slot_swatch) : [miredsToRgb(DEFAULT_WARM_MIREDS)];
-    }
-    if (scene.kind === "saved") {
-      const lamps = Array.isArray(scene.lamps) ? scene.lamps : [];
-      if (!lamps.length) return [miredsToRgb(DEFAULT_WARM_MIREDS)];
-      return lamps.map((lamp) => {
-        if (lamp.xy != null) {
-          const rgb = xyToRgb(lamp.xy);
-          if (rgb) return rgb;
-        }
-        if (lamp.mireds != null) return miredsToRgb(lamp.mireds);
-        return miredsToRgb(DEFAULT_WARM_MIREDS);
-      });
-    }
-    return swatchRgbColors(scene);
-  }
-  function sceneBrightness(scene) {
-    if (!scene) return [100];
-    if (scene.kind === "smart") {
-      return scene.slot_swatch?.brightness?.length ? [...scene.slot_swatch.brightness] : [100];
-    }
-    if (scene.kind === "saved") {
-      return scene.lamps?.length ? scene.lamps.map((l4) => l4.brightness) : [1];
-    }
-    return scene.brightness?.length ? [...scene.brightness] : [100];
-  }
-  function isDynamicScene(scene) {
-    return scene.kind === "palette" && (scene.xy_colors?.length ?? 0) >= 2;
-  }
-  function effectBarGradient(key, preset, chipRgb, rawWhite = false, isCustom = false) {
-    if (key === "prism" && !isCustom) {
-      return Number(preset) === 2 ? [[255, 148, 204], [255, 210, 134], [132, 232, 204], [142, 148, 255]] : [[116, 86, 255], [255, 78, 176], [255, 192, 74], [52, 220, 214]];
-    }
-    const shift = rawWhite ? rawShiftHue : shiftHue;
-    if (key === "opal") {
-      return [shift(chipRgb, -36), chipRgb, shift(chipRgb, 48)];
-    }
-    return [shift(chipRgb, -18), chipRgb, shift(chipRgb, 24)];
-  }
-  function rawEffectChip(scene) {
-    const rgbs = sceneRgbColors(scene).map(cleanRgb).filter((c4) => c4 !== null);
-    if (rgbs.length) return rgbs[0];
-    const ct = colorTempFromScene(scene);
-    if (ct) return kelvinToRgb(ct.kelvin);
-    return AMBER;
-  }
-  function isWhiteEffectChip(chip, scene) {
-    if ("color_temperature" in scene && scene.color_temperature) return true;
-    const [, s4] = rgbToHsv(chip);
-    return s4 < 0.15;
-  }
-  var PRISM_DEFAULT_XY = [0.2116, 0.0759];
-  function isPrismCustomized(scene) {
-    if (scene?.customized) return true;
-    const fx = scene.kind === "effect" ? scene : null;
-    if (Number(fx?.preset || 1) === 1) {
-      if (fx?.color_temperature) return true;
-      const xy = fx?.xy_colors?.[0];
-      if (Array.isArray(xy) && xy.length === 2) {
-        return Math.abs(xy[0] - PRISM_DEFAULT_XY[0]) > 2e-3 || Math.abs(xy[1] - PRISM_DEFAULT_XY[1]) > 2e-3;
-      }
-    }
-    return false;
-  }
-  function effectStops(scene) {
-    const raw = rawEffectChip(scene);
-    const white = isWhiteEffectChip(raw, scene);
-    const chip = white ? raw : shownColour(raw);
-    const fx = scene.kind === "effect" ? scene : null;
-    const base = fx?.base || scene?.key || "";
-    const preset = Number(fx?.preset) || 1;
-    const isCustom = scene?.source === "custom" || base === "prism" && isPrismCustomized(scene);
-    return { chip, white, stops: effectBarGradient(base, preset, chip, white, isCustom) };
-  }
-  function liveLightStates(entityState, onMembers) {
-    if (onMembers.length) return [...onMembers];
-    return entityState?.state === "on" ? [entityState] : [];
-  }
-  function barColourState(scene, entityState, onMembers) {
-    if (scene?.kind === "effect") {
-      const { chip, stops } = effectStops(scene);
-      return { rgb: chip, gradient: stops };
-    }
-    if (scene?.kind === "smart" || scene?.kind === "palette") {
-      const slotKey = scene.kind === "smart" ? scene.slot_key : null;
-      const isCapturedSlot = typeof slotKey === "string" && slotKey.startsWith("captured:");
-      const raw = sceneRgbColors(scene);
-      const validRaw = raw.map(cleanRgb).filter((c4) => c4 !== null);
-      const stops = distinctShownColours(validRaw, 4, isCapturedSlot ? coloursDiffer : paletteColoursDiffer);
-      if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
-      if (!isCapturedSlot && validRaw.length >= 2 && stops.length) return { rgb: stops[0], gradient: [] };
-    } else if (scene?.kind === "saved") {
-      const stops = distinctShownColours(sceneRgbColors(scene));
-      if (stops.length >= 2) return { rgb: stops[0], gradient: stops };
-    }
-    const live = liveLightStates(entityState, onMembers);
-    const rgb = lightsColour(live);
-    const gradient = live.length >= 2 ? distinctShownColours(live.map(stateRgb)) : [];
-    return { rgb, gradient };
-  }
-  var average = (rgbs) => [0, 1, 2].map((i7) => rgbs.reduce((sum, c4) => sum + c4[i7], 0) / rgbs.length);
-  var hex = (rgb) => `#${rgb.map((c4) => Math.max(0, Math.min(255, Math.round(c4))).toString(16).padStart(2, "0")).join("")}`;
-  var rgbOf = (value) => [
-    parseInt(value.slice(1, 3), 16),
-    parseInt(value.slice(3, 5), 16),
-    parseInt(value.slice(5, 7), 16)
-  ];
-  function lightsColour(states) {
-    const rgbs = states.map(stateRgb).filter((c4) => Array.isArray(c4));
-    return shownColour(rgbs.length ? average(rgbs) : null);
-  }
-  var rgbLuminance = (rgb) => rgb.reduce((sum, c4, i7) => sum + [0.2126, 0.7152, 0.0722][i7] * (c4 / 255) ** 2.2, 0);
-  var inkFor = (rgb) => rgbLuminance(rgb) < 0.18 ? "#fff" : "rgba(0, 0, 0, 0.87)";
-  function gradientStops(colours, alpha, upTo = 100) {
-    const last = colours.length - 1;
-    return colours.map((c4, i7) => `rgba(${c4}, ${alpha(i7 / last).toFixed(2)}) ${Math.round(i7 / last * upTo)}%`).join(", ");
-  }
-  var SPREAD = 1.5;
-  var toLin = (c4) => {
-    const norm = c4 / 255;
-    return norm > 0.04045 ? ((norm + 0.055) / 1.055) ** 2.4 : norm / 12.92;
-  };
-  var fromLin = (c4) => Math.round(255 * Math.max(0, Math.min(1, c4 <= 31308e-7 ? 12.92 * c4 : 1.055 * c4 ** (1 / 2.4) - 0.055)));
-  function rgbToOklab([r5, g2, b3]) {
-    const rl = toLin(r5);
-    const gl = toLin(g2);
-    const bl = toLin(b3);
-    const l4 = Math.cbrt(0.4122214708 * rl + 0.5363325363 * gl + 0.0514459929 * bl);
-    const m3 = Math.cbrt(0.2119034982 * rl + 0.6806995451 * gl + 0.1073969566 * bl);
-    const s4 = Math.cbrt(0.0883024619 * rl + 0.2817188376 * gl + 0.6299787005 * bl);
-    return [
-      0.2104542553 * l4 + 0.793617785 * m3 - 0.0040720468 * s4,
-      1.9779984951 * l4 - 2.428592205 * m3 + 0.4505937099 * s4,
-      0.0259040371 * l4 + 0.7827717662 * m3 - 0.808675766 * s4
-    ];
-  }
-  function oklabToRgb([L2, a3, b3]) {
-    const l4 = (L2 + 0.3963377774 * a3 + 0.2158037573 * b3) ** 3;
-    const m3 = (L2 - 0.1055613458 * a3 - 0.0638541728 * b3) ** 3;
-    const s4 = (L2 - 0.0894841775 * a3 - 1.291485548 * b3) ** 3;
-    return [
-      fromLin(4.0767416621 * l4 - 3.3077115913 * m3 + 0.2309699292 * s4),
-      fromLin(-1.2684380046 * l4 + 2.6097574011 * m3 - 0.3413193965 * s4),
-      fromLin(-0.0041960863 * l4 - 0.7034186147 * m3 + 1.707614701 * s4)
-    ];
-  }
-  function sceneContrast(colours, bri) {
-    const labs = colours.map(rgbToOklab);
-    const mean = [0, 1, 2].map((i7) => labs.reduce((sum, x2) => sum + x2[i7], 0) / labs.length);
-    const k2 = labs.length > 1 ? SPREAD : 1;
-    const light = typeof bri === "number" && Number.isFinite(bri) ? 0.9 + 0.1 * Math.min(100, Math.max(0, bri)) / 80 : 1;
-    return labs.map(
-      ([L2, a3, b3]) => oklabToRgb([L2 * light, mean[1] + (a3 - mean[1]) * k2, mean[2] + (b3 - mean[2]) * k2])
-    );
-  }
-  var sceneBri = (scene) => {
-    if (!scene) return null;
-    const list = sceneBrightness(scene).filter(Number.isFinite);
-    return list.length ? list.reduce((a3, b3) => a3 + b3, 0) / list.length : null;
-  };
-  function sceneLook(rgbs, { raw = false, bri = null } = {}) {
-    const valid = Array.isArray(rgbs) ? rgbs.map(cleanRgb).filter((c4) => c4 !== null) : [];
-    const colours = raw ? valid.length ? valid : [AMBER] : rgbs?.length ? rgbs.map((c4) => shownColour(cleanRgb(c4))) : [AMBER];
-    const shown = raw ? colours : sceneContrast(colours, bri);
-    colours.splice(0, colours.length, ...shown);
-    if (colours.length === 1) colours.push(colours[0]);
-    const lower = colours.slice(Math.floor(colours.length / 2));
-    return {
-      "--tint": `linear-gradient(115deg, ${gradientStops(colours, (f3) => 0.32 - 0.28 * f3, 85)})`,
-      "--wash": `linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.1)), linear-gradient(135deg, ${gradientStops(colours, (f3) => 0.94 - 0.08 * f3, 100)})`,
-      "--c0": `rgb(${colours.reduce((a3, c4) => rgbToHsv(c4)[1] > rgbToHsv(a3)[1] ? c4 : a3)})`,
-      "--swatch": `radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
-      conic-gradient(from 200deg, ${[...colours, colours[0]].map((c4) => `rgb(${c4})`).join(", ")})`,
-      "--ink": inkFor(average(lower))
-    };
-  }
-  function sceneColours(scene) {
-    if (scene.kind === "effect") return effectStops(scene).stops;
-    return sceneRgbColors(scene);
-  }
-  function planckianXy(kelvin) {
-    const num = Number(kelvin);
-    const k2 = Math.min(PLANCKIAN_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Number.isFinite(num) && num > 0 ? num : 2700));
-    if (k2 < PLANCKIAN_KANG_MIN_KELVIN) {
-      for (let i7 = 0; i7 < LOW_PLANCKIAN_XY.length - 1; i7++) {
-        const [k0, x0, y0] = LOW_PLANCKIAN_XY[i7];
-        const [k1, x1, y1] = LOW_PLANCKIAN_XY[i7 + 1];
-        if (k2 >= k0 && k2 <= k1) {
-          const frac = (k2 - k0) / (k1 - k0);
-          return [x0 + (x1 - x0) * frac, y0 + (y1 - y0) * frac];
-        }
-      }
-      return [LOW_PLANCKIAN_XY[0][1], LOW_PLANCKIAN_XY[0][2]];
-    }
-    const t6 = 1e3 / k2;
-    const x2 = k2 <= 4e3 ? -0.2661239 * t6 ** 3 - 0.2343589 * t6 ** 2 + 0.8776956 * t6 + 0.17991 : -3.0258469 * t6 ** 3 + 2.1070379 * t6 ** 2 + 0.2226347 * t6 + 0.24039;
-    let y3;
-    if (k2 <= 2222) {
-      y3 = -1.1063814 * x2 ** 3 - 1.3481102 * x2 ** 2 + 2.18555832 * x2 - 0.20219683;
-    } else if (k2 <= 4e3) {
-      y3 = -0.9549476 * x2 ** 3 - 1.37418593 * x2 ** 2 + 2.09137015 * x2 - 0.16748867;
-    } else {
-      y3 = 3.081758 * x2 ** 3 - 5.8733867 * x2 ** 2 + 3.75112997 * x2 - 0.37001483;
-    }
-    return [x2, y3];
-  }
-  function xyToRgb(xy) {
-    if (!Array.isArray(xy) || xy.length < 2) return null;
-    const x2 = Number(xy[0]);
-    const y3 = Number(xy[1]);
-    if (!Number.isFinite(x2) || !Number.isFinite(y3)) return null;
-    const vy = Math.max(y3, 1e-11);
-    const X = x2 / vy;
-    const Y = 1;
-    const Z2 = (1 - x2 - y3) / vy;
-    const r5 = Math.max(0, 3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z2);
-    const g2 = Math.max(0, -0.969266 * X + 1.8760108 * Y + 0.041556 * Z2);
-    const b3 = Math.max(0, 0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z2);
-    const peak = Math.max(r5, g2, b3);
-    if (peak <= 0) return [0, 0, 0];
-    return [fromLin(r5 / peak), fromLin(g2 / peak), fromLin(b3 / peak)];
-  }
-  function kelvinToRgb(kelvin) {
-    return xyToRgb(planckianXy(kelvin)) ?? [...AMBER];
-  }
-  function stateRgb(state) {
-    const attrs = state?.attributes;
-    if (!attrs) return null;
-    const k2 = Number(attrs.color_temp_kelvin);
-    const validK = Number.isFinite(k2) && k2 > 0;
-    if (attrs.color_mode === "color_temp" && validK) return kelvinToRgb(k2);
-    if (attrs.color_mode === "xy") {
-      const rgb = xyToRgb(attrs.xy_color);
-      if (rgb) return rgb;
-    }
-    return cleanRgb(attrs.rgb_color) || (validK ? kelvinToRgb(k2) : null) || xyToRgb(attrs.xy_color);
-  }
-  function colorTempFromScene(scene) {
-    const raw = scene && "color_temperature" in scene ? scene.color_temperature : void 0;
-    if (!raw || typeof raw !== "object") return null;
-    const kelvin = Number(raw.kelvin);
-    if (!Number.isFinite(kelvin) || kelvin <= 0) return null;
-    const briArr = scene && "brightness" in scene ? scene.brightness : void 0;
-    const fallbackBri = Array.isArray(briArr) && Number.isFinite(Number(briArr[0])) ? Number(briArr[0]) : 70;
-    const bri = Number.isFinite(Number(raw.brightness)) ? Number(raw.brightness) : fallbackBri;
-    return {
-      kelvin: Math.min(CT_HARD_MAX_KELVIN, Math.max(CT_HARD_MIN_KELVIN, Math.round(kelvin))),
-      brightness: Math.min(100, Math.max(1, Math.round(bri)))
-    };
-  }
-  var cloneColorTemp = (ct) => ct ? { kelvin: ct.kelvin, brightness: ct.brightness } : null;
-
-  // frontend/src/constants.ts
-  var DOMAIN = "scenic_zha";
-  var STRATEGY = "custom:scenic-zha";
-  var PENDING_MS = 5e3;
-  var PICK_UP_MS = 250;
-  var SHARED_RETRY_S = 5;
-  var SHARED_TRIES = 36;
-  var CARD_RETRY_S = 5;
-  var CARD_TRIES = 36;
-  var SMART_ICONS = {
-    natural_light: "mdi:sun-clock",
-    golden_hours: "mdi:weather-sunset",
-    natures_colours: "mdi:leaf"
-  };
-  var STANDARD_ICONS = {
-    dimmed: "mdi:brightness-4",
-    relax: "mdi:sofa",
-    read: "mdi:book-open-variant",
-    bright: "mdi:brightness-7",
-    nightlight: "mdi:weather-night",
-    concentrate: "mdi:lightbulb-on",
-    energize: "mdi:lightning-bolt",
-    rest: "mdi:candle",
-    cool_bright: "mdi:white-balance-sunny",
-    daylight_bright: "mdi:weather-sunny"
-  };
-  var EFFECT_ICONS = {
-    candle: "mdi:candle",
-    fire: "mdi:fire",
-    glisten: "mdi:shimmer",
-    sparkle: "mdi:creation",
-    underwater: "mdi:waves",
-    cosmos: "mdi:star-four-points",
-    sunbeam: "mdi:weather-sunny",
-    enchant: "mdi:auto-fix",
-    prism: "mdi:diamond-stone",
-    opal: "mdi:blur"
-  };
-  var KIND_DEFAULT_ICONS = {
-    smart: "mdi:sun-clock",
-    standard: "mdi:lightbulb-outline",
-    saved: "mdi:bookmark-outline",
-    effect: "mdi:shimmer",
-    palette: "mdi:palette"
-  };
-  function sceneIcon(scene) {
-    const { kind, key, base } = scene;
-    if (kind === "smart") return SMART_ICONS[key] ?? KIND_DEFAULT_ICONS.smart;
-    if (kind === "standard") return STANDARD_ICONS[key] ?? KIND_DEFAULT_ICONS.standard;
-    if (kind === "effect") {
-      const effectKey = base || key;
-      return EFFECT_ICONS[effectKey] ?? KIND_DEFAULT_ICONS.effect;
-    }
-    return KIND_DEFAULT_ICONS[kind] ?? "mdi:palette";
-  }
-  function mk(tag, props = {}, ...kids) {
-    const node = Object.assign(document.createElement(tag), props);
-    node.append(...kids);
-    return node;
-  }
-  function haIcon(icon) {
-    const el = document.createElement("ha-icon");
-    el.setAttribute("icon", icon);
-    return el;
-  }
-
-  // frontend/src/library.ts
-  function effectSpeedRange(scene) {
-    const num = (v2, fallback) => typeof v2 === "number" && Number.isFinite(v2) ? Math.min(1, Math.max(0, v2)) : fallback;
-    const min = num(scene?.min_speed, 0);
-    const rawMax = num(scene?.max_speed, 1);
-    const max = rawMax > min ? rawMax : 1;
-    const minSafe = rawMax > min ? min : 0;
-    const def = Math.min(max, Math.max(minSafe, num(scene?.default_speed, 0.5)));
-    return { min: minSafe, max, def };
-  }
-  var EFFECT_SPEED_STEPS = 12;
-  function nearestEffectSpeedStep(speed, range) {
-    const val = typeof speed === "number" && Number.isFinite(speed) ? speed : range.def;
-    const clamped = Math.min(range.max, Math.max(range.min, val));
-    const span = range.max - range.min;
-    if (span <= 0) return 1;
-    const pos = (clamped - range.min) / span * (EFFECT_SPEED_STEPS - 1);
-    return Math.max(1, Math.min(EFFECT_SPEED_STEPS, Math.ceil(pos - 0.5) + 1));
-  }
-  function effectSpeedFromStep(step, range) {
-    const n5 = Number(step);
-    const defStep = nearestEffectSpeedStep(range.def, range);
-    const clamped = Math.max(1, Math.min(EFFECT_SPEED_STEPS, Math.round(Number.isFinite(n5) ? n5 : defStep)));
-    if (clamped === defStep) return range.def;
-    const raw = range.min + (clamped - 1) / (EFFECT_SPEED_STEPS - 1) * (range.max - range.min);
-    return Math.round(raw * 1e4) / 1e4;
-  }
-  var DEFAULT_FRONT_SCENES = [
-    "natural_light",
-    "cool_bright",
-    "read",
-    "concentrate",
-    "energize",
-    "relax",
-    "rest",
-    "nightlight"
-  ];
-  function defaultSceneOrder(all) {
-    const front = DEFAULT_FRONT_SCENES.filter((id) => all.includes(id));
-    const rest = all.filter((id) => !front.includes(id));
-    return { order: [...front, ...rest] };
-  }
-  function sceneOrder(all, saved) {
-    const s4 = saved || defaultSceneOrder(all);
-    const savedOrder = Array.isArray(s4.order) ? s4.order : [];
-    const unseen = all.filter((id) => !savedOrder.includes(id));
-    const order = [...savedOrder.filter((id) => all.includes(id)), ...unseen];
-    return { order };
-  }
-  function stripRows(count) {
-    return count <= 3 ? 1 : 2;
-  }
-  function stripSizes(width) {
-    const cw = Math.max(96, Math.min(132, (width - 3 * 10) / 3.35));
-    return {
-      cw,
-      rh: Math.round(Math.max(116, Math.min(138, cw * 1.14)))
-    };
-  }
-  var DYNAMIC_SPEED_STEPS = [
-    0.3730158,
-    0.4365079,
-    0.4841269,
-    0.5,
-    0.5396825,
-    0.563492,
-    0.6031746,
-    0.6269841,
-    0.7301587,
-    0.7539682,
-    0.8174603,
-    0.8809523
-  ];
-  var DEFAULT_SPEED = DYNAMIC_SPEED_STEPS[7];
-  function nearestDynamicSpeedStep(speed) {
-    const val = typeof speed === "number" && Number.isFinite(speed) ? speed : DEFAULT_SPEED;
-    let best = 0;
-    let bestDist = Math.abs(DYNAMIC_SPEED_STEPS[0] - val);
-    for (let i7 = 1; i7 < DYNAMIC_SPEED_STEPS.length; i7++) {
-      const dist = Math.abs(DYNAMIC_SPEED_STEPS[i7] - val);
-      if (dist < bestDist) {
-        bestDist = dist;
-        best = i7;
-      }
-    }
-    return best + 1;
-  }
-  function dynamicSpeedFromStep(step) {
-    const n5 = Number(step);
-    const clamped = Math.max(1, Math.min(12, Math.round(Number.isFinite(n5) ? n5 : 8)));
-    return DYNAMIC_SPEED_STEPS[clamped - 1];
-  }
-  function paletteStopsFromScene(scene) {
-    if (!scene) return [{ rgb: [255, 170, 90], brightness: 70 }];
-    const rgbs = sceneRgbColors(scene).map((c4, i7) => ({ rgb: cleanRgb(c4), i: i7 })).filter((e5) => e5.rgb !== null);
-    const bris = sceneBrightness(scene);
-    const xys = "xy_colors" in scene && Array.isArray(scene.xy_colors) ? scene.xy_colors : [];
-    let stops = rgbs.slice(0, 9).map(({ rgb, i: i7 }) => {
-      const stop = {
-        rgb,
-        brightness: Math.min(100, Math.max(1, Math.round(Number(bris[i7]) || 70)))
-      };
-      const xy = xys[i7];
-      if (Array.isArray(xy) && xy.length === 2) {
-        const [x2, y3] = xy;
-        if (typeof x2 === "number" && typeof y3 === "number" && Number.isFinite(x2) && Number.isFinite(y3)) {
-          stop.xy = [x2, y3];
-        }
-      }
-      return stop;
-    });
-    if (stops.length === 0) {
-      stops = [{ rgb: [255, 170, 90], brightness: 70 }];
-    }
-    return stops;
-  }
-  var DEFAULT_SMART_TRANSITION = 60;
-  function defaultSmartSlots() {
-    return [
-      { kind: "time", scene_key: "energize", hour: 7, minute: 0 },
-      { kind: "sunset", scene_key: "relax", offset_minutes: 0 }
-    ];
-  }
-  function normalizeSmartSlot(raw) {
-    const kind = raw?.kind === "sunrise" || raw?.kind === "sunset" ? raw.kind : "time";
-    const scene_key = typeof raw?.scene_key === "string" && raw.scene_key.trim() ? raw.scene_key.trim() : "relax";
-    if (kind === "time") {
-      const hourVal = raw && "hour" in raw ? raw.hour : void 0;
-      const minVal = raw && "minute" in raw ? raw.minute : void 0;
-      const hour = Math.max(0, Math.min(23, Math.trunc(Number(hourVal) || 0)));
-      const minute = Math.max(0, Math.min(59, Math.trunc(Number(minVal) || 0)));
-      return { kind: "time", scene_key, hour, minute };
-    }
-    const offsetVal = raw && "offset_minutes" in raw ? raw.offset_minutes : void 0;
-    const offset_minutes = Math.max(-720, Math.min(720, Math.trunc(Number(offsetVal) || 0)));
-    return { kind, scene_key, offset_minutes };
-  }
-  function smartSlotNominalMinutes(slot) {
-    return slot.kind === "time" ? slot.hour * 60 + slot.minute : (slot.kind === "sunrise" ? 360 : 1080) + (slot.offset_minutes || 0);
-  }
-  function sortSmartSlots(slots) {
-    return slots.sort((a3, b3) => smartSlotNominalMinutes(a3) - smartSlotNominalMinutes(b3));
-  }
-  function smartSlotsFromScene(scene) {
-    if (scene?.kind === "smart" && Array.isArray(scene.slots) && scene.slots.length >= 2) {
-      return sortSmartSlots(scene.slots.slice(0, 24).map(normalizeSmartSlot));
-    }
-    return defaultSmartSlots();
-  }
-  function formatSlotTime(hour, minute) {
-    const h3 = Math.max(0, Math.min(23, Math.trunc(Number(hour) || 0)));
-    const m3 = Math.max(0, Math.min(59, Math.trunc(Number(minute) || 0)));
-    return `${String(h3).padStart(2, "0")}:${String(m3).padStart(2, "0")}`;
-  }
-  function parseSlotTime(value) {
-    const match = /^(\d{1,2}):(\d{2})$/.exec(String(value || "").trim());
-    if (!match) return null;
-    const hour = Number(match[1]);
-    const minute = Number(match[2]);
-    if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-      return null;
-    }
-    return { hour, minute };
-  }
-  function isValidFixedSlotTime(slot) {
-    return slot?.kind === "time" && typeof slot.hour === "number" && Number.isInteger(slot.hour) && slot.hour >= 0 && slot.hour <= 23 && typeof slot.minute === "number" && Number.isInteger(slot.minute) && slot.minute >= 0 && slot.minute <= 59;
-  }
-  function smartFixedMinGapSeconds(slots) {
-    const mins = (slots || []).filter((s4) => isValidFixedSlotTime(s4)).map((s4) => s4.hour * 60 + s4.minute).sort((a3, b3) => a3 - b3);
-    if (mins.length < 2) return null;
-    let minGap = Infinity;
-    for (let i7 = 1; i7 < mins.length; i7++) {
-      const gap = mins[i7] - mins[i7 - 1];
-      if (gap < minGap) minGap = gap;
-    }
-    const wrap = 1440 - mins[mins.length - 1] + mins[0];
-    if (wrap < minGap) minGap = wrap;
-    return minGap * 60;
-  }
-  var defaultStaticColour = () => ({ rgb: [255, 178, 94], brightness: 75 });
-  var defaultDynamicStops = () => [
-    { rgb: [255, 106, 61], brightness: 90 },
-    { rgb: [255, 181, 71], brightness: 80 },
-    { rgb: [122, 75, 224], brightness: 75 }
-  ];
-  var cloneColourStop = (stop) => ({
-    rgb: [...stop.rgb],
-    brightness: stop.brightness,
-    ...stop.xy ? { xy: [...stop.xy] } : {}
-  });
-  var LIBRARY_SPLITS = [
-    ["dynamic", "Dynamic"],
-    ["effect", "Effects"],
-    ["static", "Static"],
-    ["smart", "24hr"]
-  ];
-  var LIBRARY_SPLIT_LABELS = Object.fromEntries(LIBRARY_SPLITS);
-  var librarySplitLabel = (split) => LIBRARY_SPLIT_LABELS[split] ?? "Dynamic";
-  function isCustomLibraryScene(scene) {
-    return scene?.kind === "palette" && scene?.source === "custom";
-  }
-  function isStaticCustomScene(scene) {
-    return Boolean(scene && isCustomLibraryScene(scene) && !isDynamicScene(scene));
-  }
-  function librarySceneSplit(scene) {
-    if (scene?.kind === "smart") return "smart";
-    if (scene?.kind === "effect") return "effect";
-    if (scene?.kind === "standard" || isStaticCustomScene(scene)) return "static";
-    return "dynamic";
-  }
-  function isBuiltinScene(scene) {
-    return Boolean(scene && (scene.kind === "standard" || scene.source === "builtin"));
-  }
-  function sceneCategories(scene) {
-    const cats = "categories" in scene ? scene.categories : void 0;
-    return Array.isArray(cats) ? cats.filter((c4) => typeof c4 === "string" && Boolean(c4.trim())).map((c4) => c4.trim()) : [];
-  }
-  function sceneEffectCategoryName(scene, effectCategories = []) {
-    if (scene?.kind !== "effect" || scene?.source === "custom" || !Array.isArray(effectCategories)) return "";
-    const base = scene.base || scene.key;
-    const cat = effectCategories.find((c4) => Array.isArray(c4?.effects) && c4.effects.includes(base));
-    return cat?.name || "";
-  }
-  function groupLibraryScenes(scenes, initialKeys) {
-    const have = initialKeys instanceof Set ? initialKeys : new Set(initialKeys || []);
-    const list = Array.isArray(scenes) ? scenes : [];
-    const presetsByBase = /* @__PURE__ */ new Map();
-    for (const s4 of list) {
-      if (s4?.kind === "effect" && s4.source !== "custom") {
-        const base = s4.base || s4.key;
-        const bucket = presetsByBase.get(base);
-        if (bucket) bucket.push(s4);
-        else presetsByBase.set(base, [s4]);
-      }
-    }
-    const seenBases = /* @__PURE__ */ new Set();
-    const out = [];
-    for (const s4 of list) {
-      if (!s4 || s4.kind === "saved") continue;
-      if (s4.kind === "effect" && s4.source !== "custom") {
-        const base = s4.base || s4.key;
-        if (seenBases.has(base)) continue;
-        seenBases.add(base);
-        if (have.has(base)) continue;
-        const presets = [...presetsByBase.get(base) || [s4]].sort(
-          (a3, b3) => (Number(a3.preset) || 1) - (Number(b3.preset) || 1)
-        );
-        const primary = presets.find((p4) => (Number(p4.preset) || 1) === 1) || presets[0];
-        out.push({ ...primary, presets });
-      } else {
-        if (have.has(s4.key)) continue;
-        out.push(s4);
-      }
-    }
-    return out;
-  }
-  function subCategoriesForSplit(split, availableScenes, paletteCategories = [], effectCategories = []) {
-    const list = Array.isArray(availableScenes) ? availableScenes : [];
-    if (split === "dynamic") {
-      const dyn = list.filter((s4) => librarySceneSplit(s4) === "dynamic");
-      const matchingGalleryCats = (Array.isArray(paletteCategories) ? paletteCategories : []).filter(
-        (cat) => dyn.some((s4) => "categories" in s4 && Array.isArray(s4.categories) && s4.categories.includes(cat))
-      );
-      const hasCustomDyn = dyn.some((s4) => isCustomLibraryScene(s4));
-      return [
-        ["all", "All"],
-        ...matchingGalleryCats.map((c4) => [c4, c4]),
-        ...hasCustomDyn ? [["__custom__", "Custom"]] : []
-      ];
-    }
-    if (split === "effect") {
-      const eff = list.filter((s4) => librarySceneSplit(s4) === "effect");
-      const matchingEffectCats = (Array.isArray(effectCategories) ? effectCategories : []).filter(
-        (cat) => Array.isArray(cat?.effects) && eff.some((s4) => s4.source !== "custom" && cat.effects.includes(s4.base || s4.key))
-      );
-      const hasCustomEff = eff.some((s4) => s4.source === "custom");
-      return [
-        ["all", "All"],
-        ...matchingEffectCats.map((c4) => [c4.key, c4.name]),
-        ...hasCustomEff ? [["__custom__", "Custom"]] : []
-      ];
-    }
-    return [];
-  }
-  function matchesSubCategory(scene, split, subChip) {
-    if (!subChip || subChip === "all") return true;
-    if (split === "dynamic") {
-      return subChip === "__custom__" ? isCustomLibraryScene(scene) : Boolean(scene && "categories" in scene && scene.categories?.includes(subChip));
-    }
-    return true;
-  }
-  function matchesLibraryPrefix(text, query) {
-    if (!text) return false;
-    const lower = String(text).toLowerCase();
-    return lower.startsWith(query) || lower.split(/[\s\-·]+/).some((word) => word.startsWith(query));
-  }
-  function matchesLibrarySearch(scene, query, effectCategories = []) {
-    if (!scene) return false;
-    if (!query) return true;
-    const q = String(query).toLowerCase();
-    const cats = sceneCategories(scene);
-    const effCatName = sceneEffectCategoryName(scene, effectCategories);
-    const fx = scene.kind === "effect" ? scene : null;
-    const presetNames = Array.isArray(fx?.presets) ? fx.presets.map((p4) => p4?.chip_name) : [];
-    const identityFields = [
-      scene.name,
-      scene.key,
-      ...cats,
-      effCatName,
-      scene.kind === "smart" ? scene.slot_label : void 0,
-      fx?.chip_name,
-      fx?.base,
-      ...presetNames
-    ];
-    if (identityFields.some((value) => value && String(value).toLowerCase().includes(q))) {
-      return true;
-    }
-    const split = librarySceneSplit(scene);
-    const kindSynonyms = [librarySplitLabel(split)];
-    if (scene.kind === "smart") {
-      kindSynonyms.push("smart", "24hr", "24hr scene", "24-hour", "24 hour");
-      if (scene.source === "custom") kindSynonyms.push("custom", "custom 24hr", "custom smart");
-    } else if (scene.kind === "standard") kindSynonyms.push("standard", "white");
-    else if (scene.kind === "effect") {
-      kindSynonyms.push("effect", "effects", "hue effect");
-      if (scene.source === "custom") kindSynonyms.push("custom", "custom effect");
-    } else if (isCustomLibraryScene(scene)) {
-      if (isStaticCustomScene(scene)) kindSynonyms.push("custom", "static", "custom static");
-      else kindSynonyms.push("custom", "custom dynamic", "custom palette");
-    } else kindSynonyms.push("dynamic scene");
-    return kindSynonyms.some((term) => matchesLibraryPrefix(term, q));
-  }
-  function gallerySectionRows(count) {
-    return count <= 4 ? 1 : 2;
-  }
-  var GALLERY_DEFAULT_ORDER = [
-    "energize",
-    "read",
-    "rest",
-    "relax",
-    "concentrate",
-    "nightlight",
-    "cool_bright",
-    "bright",
-    "dimmed",
-    "daylight_bright"
-  ];
-  function sortGalleryDefaults(scenes) {
-    const rank = (s4) => {
-      const idx = GALLERY_DEFAULT_ORDER.indexOf(s4.key);
-      return idx < 0 ? GALLERY_DEFAULT_ORDER.length : idx;
-    };
-    return [...scenes].sort((a3, b3) => rank(a3) - rank(b3));
-  }
-  function buildGallerySections(availableScenes, paletteCategories = [], { chip = "all" } = {}) {
-    const pool = (Array.isArray(availableScenes) ? availableScenes : []).filter((s4) => s4 && s4.kind !== "effect" && s4.kind !== "saved");
-    const cats = Array.isArray(paletteCategories) ? paletteCategories : [];
-    const sections = [];
-    const push = (key, title, scenes, carousel) => {
-      if (scenes.length) sections.push({ key, title, scenes, carousel });
-    };
-    if (chip === "smart") {
-      push("smart", "All-Day Scenes", pool.filter((s4) => s4.kind === "smart" && s4.source !== "custom"), false);
-      push("custom_smart", "Custom 24hr", pool.filter((s4) => s4.kind === "smart" && s4.source === "custom"), false);
-      return sections;
-    }
-    if (chip === "static") {
-      push("defaults", "Defaults", sortGalleryDefaults(pool.filter((s4) => s4.kind === "standard")), false);
-      push("custom_static", "Custom static", pool.filter((s4) => isStaticCustomScene(s4)), false);
-      return sections;
-    }
-    if (chip === "dynamic") {
-      const dyn2 = pool.filter((s4) => librarySceneSplit(s4) === "dynamic");
-      for (const cat of cats) {
-        push(cat, cat, dyn2.filter((s4) => "categories" in s4 && Array.isArray(s4.categories) && s4.categories.includes(cat)), true);
-      }
-      push("custom_dynamic", "Custom", dyn2.filter((s4) => isCustomLibraryScene(s4)), true);
-      return sections;
-    }
-    push("all_day", "All-Day Scenes", pool.filter((s4) => s4.kind === "smart"), true);
-    push("defaults", "Defaults", sortGalleryDefaults(pool.filter((s4) => s4.kind === "standard")), true);
-    const dyn = pool.filter((s4) => librarySceneSplit(s4) === "dynamic");
-    for (const cat of cats) {
-      if (cat === "All-Day Scenes") continue;
-      push(cat, cat, dyn.filter((s4) => "categories" in s4 && Array.isArray(s4.categories) && s4.categories.includes(cat)), true);
-    }
-    push("custom", "Custom", pool.filter((s4) => isCustomLibraryScene(s4)), true);
-    return sections;
-  }
-  function buildEffectSections(availableScenes, effectCategories = []) {
-    const eff = (Array.isArray(availableScenes) ? availableScenes : []).filter((s4) => s4?.kind === "effect");
-    const cats = Array.isArray(effectCategories) ? effectCategories : [];
-    const matched = /* @__PURE__ */ new Set();
-    const sections = [];
-    for (const cat of cats) {
-      const list = eff.filter(
-        (s4) => s4.source !== "custom" && Array.isArray(cat?.effects) && cat.effects.includes(s4.base || s4.key)
-      );
-      for (const s4 of list) matched.add(s4.key);
-      if (list.length) sections.push({ key: cat.key, title: cat.name, scenes: list });
-    }
-    const other = eff.filter((s4) => s4.source !== "custom" && !matched.has(s4.key));
-    if (other.length) sections.push({ key: "__other__", title: "Effects", scenes: other });
-    const custom = eff.filter((s4) => s4.source === "custom");
-    if (custom.length) sections.push({ key: "__custom__", title: "Custom", scenes: custom });
-    return sections;
-  }
-  function indexLibraryEffects(scenes) {
-    const basesByKey = /* @__PURE__ */ new Map();
-    const presetsByBase = /* @__PURE__ */ new Map();
-    const seenPresetKeys = /* @__PURE__ */ new Set();
-    for (const sc of scenes || []) {
-      if (sc?.kind !== "effect" || sc.source === "custom") continue;
-      const base = sc.base || sc.key;
-      const preset = Number(sc.preset) || 1;
-      const pk = `${base}:${preset}`;
-      if (!seenPresetKeys.has(pk)) {
-        seenPresetKeys.add(pk);
-        const bucket = presetsByBase.get(base);
-        if (bucket) bucket.push(sc);
-        else presetsByBase.set(base, [sc]);
-      }
-    }
-    for (const [base, list] of presetsByBase) {
-      list.sort((a3, b3) => (Number(a3.preset) || 1) - (Number(b3.preset) || 1));
-      basesByKey.set(base, list[0]);
-    }
-    return { basesByKey, presetsByBase };
-  }
-  function filterEffectPresets(presets, base, hasColor) {
-    const all = Array.isArray(presets) ? [...presets] : [];
-    if (hasColor) return all;
-    return all.filter((p4) => Boolean(colorTempFromScene(p4)) || base === "candle" && (Number(p4.preset) || 1) === 1);
-  }
-  function isEffectPresetActive(preset, state, { hasColor = true, base = null } = {}) {
-    if (!state) return false;
-    const pct = colorTempFromScene(preset);
-    if (state.white) {
-      return Boolean(pct && state.kelvin !== void 0 && Math.abs(Math.round(pct.kelvin) - state.kelvin) <= 10);
-    }
-    if (!state.xy && !state.rgb) {
-      const fxBase = base ?? state.base;
-      return !pct && !hasColor && fxBase === "candle" && (Number(preset.preset) || 1) === 1;
-    }
-    const pxy = preset?.xy_colors?.[0];
-    if (state.xy && Array.isArray(pxy) && pxy.length === 2) {
-      return Math.abs(pxy[0] - state.xy[0]) < 2e-3 && Math.abs(pxy[1] - state.xy[1]) < 2e-3;
-    }
-    return false;
-  }
-  function effectColourPayload(fx) {
-    if (fx.white && fx.kelvin !== void 0) return { kelvin: fx.kelvin };
-    if (fx.xy) return { xy: [...fx.xy] };
-    return fx.rgb ? { rgb: [...fx.rgb] } : {};
-  }
-
-  // frontend/src/add-scene-logic.ts
-  var TRIO_GRADIENTS = [
-    "linear-gradient(135deg, #c9b6f0, #7a6bc4)",
-    "linear-gradient(135deg, #f3c4b2, #a86c6d)",
-    "linear-gradient(135deg, #f5e29f, #4c9da8)"
-  ];
-  function makeTrioDiscs(tag = "span") {
-    const trio = mk(tag, { className: "trio" });
-    for (const bg of TRIO_GRADIENTS) {
-      const disc = mk("span", { className: "disc" });
-      disc.style.background = bg;
-      trio.append(disc);
-    }
-    return trio;
-  }
-  function smartCardSlotStops(scene, sceneByKey) {
-    if (!scene || scene.kind !== "smart" || !Array.isArray(scene.slots) || scene.slots.length < 2 || !sceneByKey) {
-      return [];
-    }
-    const lookup = (key) => (sceneByKey instanceof Map ? sceneByKey.get(key) : sceneByKey[key]) || null;
-    const slotOrder = (slot) => {
-      const rawH = slot.kind === "time" ? slot.hour + slot.minute / 60 : (slot.kind === "sunrise" ? 6 : 18.5) + (slot.offset_minutes || 0) / 60;
-      const modH = (rawH % 24 + 24) % 24;
-      return modH < 5 ? modH + 24 : modH;
-    };
-    const sorted = scene.slots.map((raw, idx) => ({ slot: normalizeSmartSlot(raw), idx })).sort((a3, b3) => slotOrder(a3.slot) - slotOrder(b3.slot) || a3.idx - b3.idx).map((entry) => entry.slot);
-    const sampled = sorted.length <= 4 ? sorted : [0, 1, 2, 3].map((i7) => sorted[Math.round(i7 * (sorted.length - 1) / 3)]);
-    const stops = [];
-    for (const slot of sampled) {
-      const target = lookup(slot.scene_key);
-      if (!target) continue;
-      const rawColours = sceneColours(target);
-      const colours = Array.isArray(rawColours) ? rawColours.map(cleanRgb).filter((c4) => c4 !== null) : [];
-      if (!colours.length) continue;
-      stops.push({ colours, bri: sceneBri(target) });
-    }
-    return stops.length >= 2 ? stops : [];
-  }
-
-  // frontend/src/i18n.ts
-  function resolveLanguage(source) {
-    const raw = typeof source === "string" ? source : source?.language || source?.locale?.language || "";
-    const prefix = raw.trim().toLowerCase().split(/[-_]/)[0];
-    return prefix === "nl" ? "nl" : "en";
-  }
-  var EN_STRINGS = {
-    // Common actions & labels
-    common_cancel: "Cancel",
-    common_save: "Save",
-    common_delete: "Delete",
-    common_remove: "Remove",
-    common_reset: "Reset",
-    common_discard: "Discard",
-    common_close: "Close",
-    common_back: "Back",
-    common_search: "Search",
-    common_edit: "Edit",
-    common_done: "Done",
-    common_add: "Add",
-    common_run: "Run",
-    common_default: "Default",
-    common_custom: "Custom",
-    common_all: "All",
-    // Device / room / light states & ARIA
-    state_off: "Off",
-    state_on: "On",
-    state_unavailable: "Unavailable",
-    state_not_responding: "Not responding",
-    state_offline: "Offline",
-    state_all_off: "All off",
-    state_all_lights_off: "All lights off",
-    state_n_of_total_on: "{n} of {total} on",
-    state_n_offline: "{n} offline",
-    state_light_offline: "{n} light offline",
-    state_lights_offline: "{n} lights offline",
-    state_toggle_name: "Toggle {name}",
-    state_open_name: "Open {name}",
-    state_brightness_of_name: "Brightness of {name}",
-    // App & overview
-    app_rooms: "Rooms",
-    app_edit_order: "Edit order",
-    app_done_editing_order: "Done editing order",
-    app_starting: "Scenic-ZHA is starting…",
-    app_not_set_up: "Scenic-ZHA isn't set up.",
-    app_open_integration: "Open Scenic-ZHA integration",
-    app_no_rooms: "No rooms yet. Create a ZHA group or configure Scenic-ZHA to add rooms.",
-    app_configure_zha_groups: "Configure ZHA groups",
-    app_room_not_found: "Scenic-ZHA room not found.",
-    app_card_editor_room: "Room",
-    app_card_editor_light: "Light",
-    app_card_choose_error: "Choose a Scenic-ZHA room or light entity",
-    // Room page, sections & switches
-    room_scenes: "Scenes",
-    room_lights: "Lights",
-    room_accessories: "Accessories",
-    room_automations: "Automations",
-    room_manage: "Manage room",
-    room_manage_done: "Done managing room",
-    room_drag_to_reorder: "Drag to reorder",
-    room_scene_gallery: "Scene gallery",
-    room_create_or_add_scene: "Create or add scene",
-    room_switch_buttons: "Buttons",
-    room_switch_toggles: "Toggles",
-    room_switch_steps_through: "Steps through",
-    room_switch_last_state: "Last state",
-    room_switch_empty: "Empty",
-    room_switch_off_target: "{name} · Off {off}",
-    room_switch_state_sync: "State sync",
-    room_switch_immediately: "Immediately",
-    room_switch_seconds: "{n} s",
-    room_switch_polls_after: "Polls after {delay}",
-    room_switch_polls_immediately: "Polls immediately",
-    room_switch_bound_lights: "Bound lights",
-    room_switch_edit_sync: "Edit state sync in Home Assistant",
-    // Scene tile & strip
-    scene_play: "Play",
-    scene_pause: "Pause",
-    scene_title_unavailable: "{name} (unavailable)",
-    scene_title_current: "{name} (current)",
-    scene_change_name: "Change {name}",
-    scene_delete_name: "Delete {name}",
-    scene_remove_name: "Remove {name}",
-    scene_delete_confirm: "Delete {name}?",
-    scene_remove_from_room_confirm: "Remove {name} from {room}?",
-    // Light picker
-    picker_tab_color: "Colour",
-    picker_tab_temp: "Temp",
-    picker_tab_effects: "Effects",
-    picker_tab_scenes: "Scenes",
-    picker_colour_wheel: "Colour wheel",
-    picker_colour_temp: "Colour temperature",
-    picker_hue_sat_valuetext: "Hue {hue}°, saturation {sat}%",
-    picker_speed: "Speed",
-    picker_effect_speed: "Effect speed",
-    picker_stop_effect: "Stop effect",
-    picker_own_scenes: "Own Scenes",
-    picker_entity_settings: "Entity settings",
-    picker_not_responding_msg: "Light isn't responding to commands",
-    picker_offline_msg: "Light is offline or unavailable",
-    picker_still_not_responding: "{name} is still not responding",
-    picker_checking: "Checking…",
-    picker_retry: "Retry",
-    // Effect names
-    effect_candle: "Candle",
-    effect_fire: "Fireplace",
-    effect_glisten: "Glisten",
-    effect_sparkle: "Sparkle",
-    effect_underwater: "Underwater",
-    effect_cosmos: "Cosmos",
-    effect_sunbeam: "Sunbeam",
-    effect_enchant: "Enchant",
-    effect_prism: "Prism",
-    effect_opal: "Opal",
-    // Kelvin quick presets
-    kelvin_1000: "Ember",
-    kelvin_1500: "Candle",
-    kelvin_2000: "Warm",
-    kelvin_2700: "Soft",
-    kelvin_3500: "Neutral",
-    kelvin_4500: "Bright",
-    kelvin_6500: "Daylight",
-    kelvin_12000: "Sky",
-    kelvin_20000: "Ice",
-    // Colour quick swatches
-    swatch_red: "Red",
-    swatch_coral: "Coral",
-    swatch_amber: "Amber",
-    swatch_mint: "Mint",
-    swatch_cyan: "Cyan",
-    swatch_azure: "Azure",
-    swatch_violet: "Violet",
-    swatch_magenta: "Magenta",
-    // Add scene flow & gallery sections
-    add_scene_title: "Add a scene",
-    add_scene_subtitle: "Pick or create a scene for {room}.",
-    add_scene_gallery: "Scene gallery",
-    add_scene_effects: "Effects",
-    add_scene_effects_sub: "Animations built into Hue bulbs.",
-    add_scene_search_placeholder: "Search scenes, categories…",
-    add_scene_chip_all: "All",
-    add_scene_chip_24hr: "24hr",
-    add_scene_chip_static: "Static",
-    add_scene_chip_dynamic: "Dynamic",
-    add_scene_badge_24h: "24H",
-    add_scene_new_dynamic: "New dynamic",
-    add_scene_new_static: "New static",
-    add_scene_new_effect: "New effect",
-    add_scene_new_24hr: "New 24hr",
-    add_scene_save_current: "Save current lights",
-    add_scene_no_matching_scenes: "No matching scenes",
-    add_scene_no_matching_effects: "No matching effects",
-    add_scene_all_effects_in_room: "All available effects are already in this room",
-    lib_all_day_scenes: "All-Day Scenes",
-    lib_custom_24hr: "Custom 24hr",
-    lib_defaults: "Defaults",
-    lib_custom_static: "Custom static",
-    // Scene editor
-    editor_new_dynamic: "New dynamic",
-    editor_new_static: "New static",
-    editor_new_smart: "New 24hr",
-    editor_new_effect: "New effect",
-    editor_new_saved: "Save current lights",
-    editor_add_name: "Add {name}",
-    editor_change_name: "Change {name}",
-    editor_applies_to: "Applies to",
-    editor_this_room: "This room",
-    editor_all_rooms: "All rooms",
-    editor_reset_to_builtin: "Reset to built-in",
-    editor_name: "Name",
-    editor_builtin_name_hint: "Built-in scenes keep their standard name across all rooms",
-    editor_lights: "Lights",
-    editor_white: "White",
-    editor_white_temp: "White temperature",
-    editor_brightness: "Brightness",
-    editor_brightness_of_colour: "Brightness of colour {n}",
-    editor_colour: "Colour",
-    editor_colours: "Colours",
-    editor_colour_n: "Colour {n}",
-    editor_remove_selected_stop: "Remove selected stop",
-    editor_remove_selected_colour_stop: "Remove selected colour stop",
-    editor_add_colour_stop: "Add colour stop",
-    editor_speed: "Speed",
-    editor_effect: "Effect",
-    editor_presets: "Presets",
-    editor_transition: "Transition",
-    editor_transition_duration: "Transition duration",
-    editor_instant: "Instant",
-    editor_sec: "{n} s",
-    editor_min: "{n} min",
-    editor_min_unit: "min",
-    editor_times: "Times",
-    editor_clock: "Clock",
-    editor_sunrise: "Sunrise",
-    editor_sunset: "Sunset",
-    editor_time: "Time",
-    editor_offset_minutes: "Offset in minutes",
-    editor_remove_time: "Remove time",
-    editor_add_time: "Add time",
-    editor_update_current_lights: "Update to current lights",
-    editor_discard_confirm: "Discard unsaved changes?",
-    editor_delete_confirm: "Delete {name}?",
-    editor_delete_all_rooms_confirm: "Delete {name} from all rooms?",
-    editor_reset_all_rooms_confirm: "Reset {name} to the built-in default for all rooms?",
-    editor_reset_to_global_confirm: "Reset {name} in this room to the All rooms setting?",
-    editor_reset_room_confirm: "Reset {name} in this room to the built-in default?",
-    // Routines
-    routine_never: "Never",
-    routine_just_now: "Just now",
-    routine_mins_ago: "{n}m ago",
-    routine_last_ran: "Last ran",
-    routine_missing: "Missing",
-    routine_running: "Running",
-    routine_running_summary: "Running · {summary}",
-    routine_script: "Script",
-    routine_sunrise: "Sunrise",
-    routine_sunset: "Sunset",
-    routine_dur_hm: "{h}h {m}m",
-    routine_dur_h: "{h}h",
-    routine_dur_m: "{m}m",
-    routine_every_day: "Every day",
-    routine_weekdays: "Weekdays",
-    routine_weekends: "Weekends",
-    routine_no_days: "No days",
-    routine_workdays: "Workdays",
-    routine_days_off: "Days off",
-    routine_nightlight: "Nightlight",
-    routine_turn_off_target: "Turn off {target}",
-    routine_turn_off_lights: "Turn off lights",
-    routine_after_sun: "After {sun}",
-    routine_solar_every_day: "{solar} · Every day",
-    routine_nightlight_mins: "{label} · {mins} min",
-    routine_day_mon: "Mon",
-    routine_day_tue: "Tue",
-    routine_day_wed: "Wed",
-    routine_day_thu: "Thu",
-    routine_day_fri: "Fri",
-    routine_day_sat: "Sat",
-    routine_day_sun: "Sun",
-    routine_month_jan: "Jan",
-    routine_month_feb: "Feb",
-    routine_month_mar: "Mar",
-    routine_month_apr: "Apr",
-    routine_month_may: "May",
-    routine_month_jun: "Jun",
-    routine_month_jul: "Jul",
-    routine_month_aug: "Aug",
-    routine_month_sep: "Sep",
-    routine_month_oct: "Oct",
-    routine_month_nov: "Nov",
-    routine_month_dec: "Dec",
-    routine_run_name: "Run {name}",
-    routine_toggle_name: "Toggle {name}",
-    routine_open_name: "Open {name}",
-    routine_edit_ha: "Edit in Home Assistant",
-    // UI helpers
-    ui_scroll_left: "Scroll left",
-    ui_scroll_right: "Scroll right",
-    ui_scroll_label_left: "Scroll {label} left",
-    ui_scroll_label_right: "Scroll {label} right",
-    ui_hold_drag_move: "Hold and drag to move",
-    // Store & WS errors
-    err_could_not_save: "Couldn't save that: {error}",
-    err_name_taken: "A scene with that name already exists",
-    err_too_many: "Scene limit reached. Delete one first.",
-    err_scene_in_use: "This scene is in use",
-    err_unknown_scene: "One of those scenes is no longer available",
-    err_unauthorized: "You can't edit these scenes",
-    err_not_found: "Room or scene not found",
-    err_not_loaded: "Scenic-ZHA isn't loaded right now"
-  };
-  var NL_STRINGS = {
-    // Common actions & labels
-    common_cancel: "Annuleren",
-    common_save: "Opslaan",
-    common_delete: "Verwijderen",
-    common_remove: "Verwijderen",
-    common_reset: "Herstellen",
-    common_discard: "Verwerpen",
-    common_close: "Sluiten",
-    common_back: "Terug",
-    common_search: "Zoeken",
-    common_edit: "Bewerken",
-    common_done: "Klaar",
-    common_add: "Toevoegen",
-    common_run: "Uitvoeren",
-    common_default: "Standaard",
-    common_custom: "Aangepast",
-    common_all: "Alle",
-    // Device / room / light states & ARIA
-    state_off: "Uit",
-    state_on: "Aan",
-    state_unavailable: "Niet beschikbaar",
-    state_not_responding: "Reageert niet",
-    state_offline: "Offline",
-    state_all_off: "Alles uit",
-    state_all_lights_off: "Alle lampen uit",
-    state_n_of_total_on: "{n} van {total} aan",
-    state_n_offline: "{n} offline",
-    state_light_offline: "{n} lamp offline",
-    state_lights_offline: "{n} lampen offline",
-    state_toggle_name: "{name} schakelen",
-    state_open_name: "{name} openen",
-    state_brightness_of_name: "Helderheid van {name}",
-    // App & overview
-    app_rooms: "Kamers",
-    app_edit_order: "Volgorde bewerken",
-    app_done_editing_order: "Klaar met volgorde bewerken",
-    app_starting: "Scenic-ZHA wordt gestart…",
-    app_not_set_up: "Scenic-ZHA is niet ingesteld.",
-    app_open_integration: "Scenic-ZHA-integratie openen",
-    app_no_rooms: "Nog geen kamers. Maak een ZHA-groep aan of configureer Scenic-ZHA om kamers toe te voegen.",
-    app_configure_zha_groups: "ZHA-groepen configureren",
-    app_room_not_found: "Scenic-ZHA-kamer niet gevonden.",
-    app_card_editor_room: "Kamer",
-    app_card_editor_light: "Lamp",
-    app_card_choose_error: "Kies een Scenic-ZHA-kamer of -lampentiteit",
-    // Room page, sections & switches
-    room_scenes: "Scènes",
-    room_lights: "Lampen",
-    room_accessories: "Accessoires",
-    room_automations: "Automatiseringen",
-    room_manage: "Kamer beheren",
-    room_manage_done: "Kamer beheren gereed",
-    room_drag_to_reorder: "Slepen om te herschikken",
-    room_scene_gallery: "Scènegalerij",
-    room_create_or_add_scene: "Scène maken of toevoegen",
-    room_switch_buttons: "Knoppen",
-    room_switch_toggles: "Schakelaars",
-    room_switch_steps_through: "Doorloopt",
-    room_switch_last_state: "Laatste status",
-    room_switch_empty: "Leeg",
-    room_switch_off_target: "{name} · Uit {off}",
-    room_switch_state_sync: "Statussynchronisatie",
-    room_switch_immediately: "Direct",
-    room_switch_seconds: "{n} s",
-    room_switch_polls_after: "Pollt na {delay}",
-    room_switch_polls_immediately: "Pollt direct",
-    room_switch_bound_lights: "Gekoppelde lampen",
-    room_switch_edit_sync: "Statussynchronisatie bewerken in Home Assistant",
-    // Scene tile & strip
-    scene_play: "Afspelen",
-    scene_pause: "Pauzeren",
-    scene_title_unavailable: "{name} (niet beschikbaar)",
-    scene_title_current: "{name} (huidig)",
-    scene_change_name: "{name} aanpassen",
-    scene_delete_name: "{name} verwijderen",
-    scene_remove_name: "{name} verwijderen",
-    scene_delete_confirm: "{name} verwijderen?",
-    scene_remove_from_room_confirm: "{name} verwijderen uit {room}?",
-    // Light picker
-    picker_tab_color: "Kleur",
-    picker_tab_temp: "Temp",
-    picker_tab_effects: "Effecten",
-    picker_tab_scenes: "Scènes",
-    picker_colour_wheel: "Kleurwiel",
-    picker_colour_temp: "Kleurtemperatuur",
-    picker_hue_sat_valuetext: "Tint {hue}°, verzadiging {sat}%",
-    picker_speed: "Snelheid",
-    picker_effect_speed: "Effectsnelheid",
-    picker_stop_effect: "Stop effect",
-    picker_own_scenes: "Eigen scènes",
-    picker_entity_settings: "Entiteitsinstellingen",
-    picker_not_responding_msg: "Lamp reageert niet op opdrachten",
-    picker_offline_msg: "Lamp is offline of niet beschikbaar",
-    picker_still_not_responding: "{name} reageert nog steeds niet",
-    picker_checking: "Controleren…",
-    picker_retry: "Opnieuw proberen",
-    // Effect names
-    effect_candle: "Kaars",
-    effect_fire: "Haardvuur",
-    effect_glisten: "Glinstering",
-    effect_sparkle: "Sprankeling",
-    effect_underwater: "Onderwater",
-    effect_cosmos: "Kosmos",
-    effect_sunbeam: "Zonnestraal",
-    effect_enchant: "Betovering",
-    effect_prism: "Prisma",
-    effect_opal: "Opaal",
-    // Kelvin quick presets
-    kelvin_1000: "Gloed",
-    kelvin_1500: "Kaars",
-    kelvin_2000: "Warm",
-    kelvin_2700: "Zacht",
-    kelvin_3500: "Neutraal",
-    kelvin_4500: "Helder",
-    kelvin_6500: "Daglicht",
-    kelvin_12000: "Hemel",
-    kelvin_20000: "IJs",
-    // Colour quick swatches
-    swatch_red: "Rood",
-    swatch_coral: "Koraal",
-    swatch_amber: "Amber",
-    swatch_mint: "Mint",
-    swatch_cyan: "Cyaan",
-    swatch_azure: "Azuur",
-    swatch_violet: "Violet",
-    swatch_magenta: "Magenta",
-    // Add scene flow & gallery sections
-    add_scene_title: "Scène toevoegen",
-    add_scene_subtitle: "Kies of maak een scène voor {room}.",
-    add_scene_gallery: "Scènegalerij",
-    add_scene_effects: "Effecten",
-    add_scene_effects_sub: "Animaties ingebouwd in Hue-lampen.",
-    add_scene_search_placeholder: "Zoek scènes, categorieën…",
-    add_scene_chip_all: "Alle",
-    add_scene_chip_24hr: "24-uurs",
-    add_scene_chip_static: "Statisch",
-    add_scene_chip_dynamic: "Dynamisch",
-    add_scene_badge_24h: "24U",
-    add_scene_new_dynamic: "Nieuwe dynamische",
-    add_scene_new_static: "Nieuwe statische",
-    add_scene_new_effect: "Nieuw effect",
-    add_scene_new_24hr: "Nieuwe 24-uurs",
-    add_scene_save_current: "Huidige lampen opslaan",
-    add_scene_no_matching_scenes: "Geen overeenkomende scènes",
-    add_scene_no_matching_effects: "Geen overeenkomende effecten",
-    add_scene_all_effects_in_room: "Alle beschikbare effecten staan al in deze kamer",
-    lib_all_day_scenes: "Hele-dag-scènes",
-    lib_custom_24hr: "Aangepaste 24-uurs",
-    lib_defaults: "Standaard",
-    lib_custom_static: "Aangepaste statische",
-    // Scene editor
-    editor_new_dynamic: "Nieuwe dynamische",
-    editor_new_static: "Nieuwe statische",
-    editor_new_smart: "Nieuwe 24-uurs",
-    editor_new_effect: "Nieuw effect",
-    editor_new_saved: "Huidige lampen opslaan",
-    editor_add_name: "{name} toevoegen",
-    editor_change_name: "{name} aanpassen",
-    editor_applies_to: "Geldt voor",
-    editor_this_room: "Deze kamer",
-    editor_all_rooms: "Alle kamers",
-    editor_reset_to_builtin: "Herstellen naar standaard",
-    editor_name: "Naam",
-    editor_builtin_name_hint: "Ingebouwde scènes behouden hun standaardnaam in alle kamers",
-    editor_lights: "Lampen",
-    editor_white: "Wit",
-    editor_white_temp: "Wittemperatuur",
-    editor_brightness: "Helderheid",
-    editor_brightness_of_colour: "Helderheid van kleur {n}",
-    editor_colour: "Kleur",
-    editor_colours: "Kleuren",
-    editor_colour_n: "Kleur {n}",
-    editor_remove_selected_stop: "Geselecteerde kleur verwijderen",
-    editor_remove_selected_colour_stop: "Geselecteerde kleurstop verwijderen",
-    editor_add_colour_stop: "Kleurstop toevoegen",
-    editor_speed: "Snelheid",
-    editor_effect: "Effect",
-    editor_presets: "Voorinstellingen",
-    editor_transition: "Overgang",
-    editor_transition_duration: "Overgangsduur",
-    editor_instant: "Direct",
-    editor_sec: "{n} s",
-    editor_min: "{n} min",
-    editor_min_unit: "min",
-    editor_times: "Tijden",
-    editor_clock: "Klok",
-    editor_sunrise: "Zonsopgang",
-    editor_sunset: "Zonsondergang",
-    editor_time: "Tijd",
-    editor_offset_minutes: "Afwijking in minuten",
-    editor_remove_time: "Tijd verwijderen",
-    editor_add_time: "Tijd toevoegen",
-    editor_update_current_lights: "Bijwerken naar huidige lampen",
-    editor_discard_confirm: "Niet-opgeslagen wijzigingen verwerpen?",
-    editor_delete_confirm: "{name} verwijderen?",
-    editor_delete_all_rooms_confirm: "{name} uit alle kamers verwijderen?",
-    editor_reset_all_rooms_confirm: "{name} herstellen naar de standaardwaarde voor alle kamers?",
-    editor_reset_to_global_confirm: "{name} in deze kamer herstellen naar de instelling voor alle kamers?",
-    editor_reset_room_confirm: "{name} in deze kamer herstellen naar de standaardwaarde?",
-    // Routines
-    routine_never: "Nooit",
-    routine_just_now: "Zojuist",
-    routine_mins_ago: "{n}m geleden",
-    routine_last_ran: "Laatst uitgevoerd",
-    routine_missing: "Ontbreekt",
-    routine_running: "Actief",
-    routine_running_summary: "Actief · {summary}",
-    routine_script: "Script",
-    routine_sunrise: "Zonsopgang",
-    routine_sunset: "Zonsondergang",
-    routine_dur_hm: "{h}u {m}m",
-    routine_dur_h: "{h}u",
-    routine_dur_m: "{m}m",
-    routine_every_day: "Elke dag",
-    routine_weekdays: "Werkdagen",
-    routine_weekends: "Weekenden",
-    routine_no_days: "Geen dagen",
-    routine_workdays: "Werkdagen",
-    routine_days_off: "Vrije dagen",
-    routine_nightlight: "Nachtlamp",
-    routine_turn_off_target: "{target} uitschakelen",
-    routine_turn_off_lights: "Lampen uitschakelen",
-    routine_after_sun: "Na {sun}",
-    routine_solar_every_day: "{solar} · Elke dag",
-    routine_nightlight_mins: "{label} · {mins} min",
-    routine_day_mon: "Ma",
-    routine_day_tue: "Di",
-    routine_day_wed: "Wo",
-    routine_day_thu: "Do",
-    routine_day_fri: "Vr",
-    routine_day_sat: "Za",
-    routine_day_sun: "Zo",
-    routine_month_jan: "jan",
-    routine_month_feb: "feb",
-    routine_month_mar: "mrt",
-    routine_month_apr: "apr",
-    routine_month_may: "mei",
-    routine_month_jun: "jun",
-    routine_month_jul: "jul",
-    routine_month_aug: "aug",
-    routine_month_sep: "sep",
-    routine_month_oct: "okt",
-    routine_month_nov: "nov",
-    routine_month_dec: "dec",
-    routine_run_name: "{name} uitvoeren",
-    routine_toggle_name: "{name} schakelen",
-    routine_open_name: "{name} openen",
-    routine_edit_ha: "Bewerken in Home Assistant",
-    // UI helpers
-    ui_scroll_left: "Naar links scrollen",
-    ui_scroll_right: "Naar rechts scrollen",
-    ui_scroll_label_left: "{label} naar links scrollen",
-    ui_scroll_label_right: "{label} naar rechts scrollen",
-    ui_hold_drag_move: "Vasthouden en slepen om te verplaatsen",
-    // Store & WS errors
-    err_could_not_save: "Kon dat niet opslaan: {error}",
-    err_name_taken: "Er bestaat al een scène met die naam",
-    err_too_many: "Scènelimiet bereikt. Verwijder er eerst een.",
-    err_scene_in_use: "Deze scène is in gebruik",
-    err_unknown_scene: "Een van die scènes is niet meer beschikbaar",
-    err_unauthorized: "Je kunt deze scènes niet bewerken",
-    err_not_found: "Kamer of scène niet gevonden",
-    err_not_loaded: "Scenic-ZHA is momenteel niet geladen"
-  };
-  var STRINGS = {
-    en: EN_STRINGS,
-    nl: NL_STRINGS
-  };
-  function t3(key, source, params) {
-    const lang = resolveLanguage(source);
-    const template = STRINGS[lang][key] ?? STRINGS.en[key];
-    if (!params) return template;
-    return template.replace(
-      /\{(\w+)\}/g,
-      (match, token) => Object.prototype.hasOwnProperty.call(params, token) ? String(params[token]) : match
-    );
-  }
-
-  // frontend/src/images.ts
-  function sceneImageUrl(scene) {
-    const s4 = scene?.image;
-    return typeof s4 === "string" && s4.startsWith("/") && !/^\/[\/\\]/.test(s4) && !/[\x00-\x1f\x7f\\]/.test(s4) ? s4 : null;
-  }
-  var SCENE_IMAGE_CACHE_MAX = 200;
-  var sceneImageCache = /* @__PURE__ */ new Map();
-  var decodedSceneImages = /* @__PURE__ */ new Set();
-  function preloadSceneImages(scenesIterable) {
-    if (typeof Image !== "function" || !scenesIterable) return;
-    for (const s4 of scenesIterable) {
-      const url = sceneImageUrl(s4);
-      if (!url || sceneImageCache.has(url)) continue;
-      if (sceneImageCache.size >= SCENE_IMAGE_CACHE_MAX) {
-        const oldest = sceneImageCache.keys().next().value;
-        if (oldest !== void 0) {
-          sceneImageCache.delete(oldest);
-          decodedSceneImages.delete(oldest);
-        }
-      }
-      const img = new Image();
-      img.decoding = "async";
-      sceneImageCache.set(url, img);
-      const markDecoded = () => {
-        if (sceneImageCache.get(url) === img) decodedSceneImages.add(url);
-      };
-      img.addEventListener?.("load", markDecoded, { once: true });
-      img.addEventListener?.(
-        "error",
-        () => {
-          if (sceneImageCache.get(url) === img) sceneImageCache.delete(url);
-        },
-        { once: true }
-      );
-      img.src = url;
-      if (img.complete && img.naturalWidth > 0) decodedSceneImages.add(url);
-      img.decode?.()?.then(markDecoded, () => {
-      });
-    }
-  }
-
-  // frontend/src/state.ts
-  var lightBars = /* @__PURE__ */ new Set();
-  var sceneTiles = /* @__PURE__ */ new Set();
-  var localUnresponsive = /* @__PURE__ */ new Map();
-  var pickedTiles = /* @__PURE__ */ new Map();
-  var shared = {
-    data: null,
-    cards: /* @__PURE__ */ new Set(),
-    listeners: /* @__PURE__ */ new Set(),
-    connection: null,
-    onReady: null,
-    unsub: null,
-    generation: 0,
-    retry: null,
-    onWake: null
-  };
-  var openRoutineSheets = /* @__PURE__ */ new Set();
-  var openSheets = /* @__PURE__ */ new Set();
-  var openPickers = /* @__PURE__ */ new Set();
-
-  // frontend/src/offline.ts
-  var NON_DELIVERY_ERROR_CODES = /* @__PURE__ */ new Set([
-    "unauthorized",
-    "invalid",
-    "invalid_format",
-    "not_found",
-    "not_loaded",
-    "scene_in_use",
-    "unknown_scene",
-    "name_taken",
-    "too_many",
-    "service_validation_error"
-  ]);
-  function isStateUnavailable(state) {
-    return !state || state.state === "unavailable" || state.state === "unknown";
-  }
-  function isLampUnresponsive(entityId, state) {
-    if (!entityId) return false;
-    if (isStateUnavailable(state)) {
-      if (localUnresponsive.has(entityId) && localUnresponsive.get(entityId) !== state) {
-        localUnresponsive.delete(entityId);
-      }
-      return false;
-    }
-    if (localUnresponsive.has(entityId)) {
-      if (localUnresponsive.get(entityId) === state) return true;
-      localUnresponsive.delete(entityId);
-    }
-    const list = shared.data?.unresponsive_lamps;
-    return Array.isArray(list) && list.includes(entityId);
-  }
-  function isLightOffline(entityId, state) {
-    return isStateUnavailable(state) || isLampUnresponsive(entityId, state);
-  }
-  var DELIVERY_ERROR_RE = /failed to (?:deliver|send|issue cluster command)|device did not respond|no[_\s-]?ack|no[_\s-]?route|delivery[_\s-]?fail|request failed after|not responding|unreachable|timed?\s*out|could not (?:start the scene|set light\.|send)|kon niet worden gestart|device has left/i;
-  function isDeliveryError(err) {
-    if (!err) return false;
-    if (typeof err === "string") return Boolean(err && DELIVERY_ERROR_RE.test(err));
-    const e5 = err;
-    const code = typeof e5.code === "string" ? e5.code : "";
-    if (code && NON_DELIVERY_ERROR_CODES.has(code)) return false;
-    if (e5.translation_key === "send_failed" || code === "timeout") return true;
-    const msg = typeof e5.message === "string" ? e5.message : "";
-    return Boolean(msg && DELIVERY_ERROR_RE.test(msg));
-  }
-  function reconcileUnresponsive(prevData, nextData) {
-    if (!localUnresponsive.size) return;
-    const prevSet = new Set(Array.isArray(prevData?.unresponsive_lamps) ? prevData.unresponsive_lamps : []);
-    const nextSet = new Set(Array.isArray(nextData?.unresponsive_lamps) ? nextData.unresponsive_lamps : []);
-    for (const id of [...localUnresponsive.keys()]) {
-      if (nextSet.has(id) || prevSet.has(id) && !nextSet.has(id)) {
-        localUnresponsive.delete(id);
-      }
-    }
-  }
-  function refreshOfflineViews() {
-    for (const bar of lightBars) bar.refreshShared();
-    for (const tile of sceneTiles) tile.refreshShared();
-    for (const picker of openPickers) picker._sync();
-  }
-  function markLightUnresponsive(hass, entityId, { report = true } = {}) {
-    if (!entityId) return;
-    const st = hass?.states?.[entityId];
-    if (isStateUnavailable(st) || !st) return;
-    const backendList = shared.data?.unresponsive_lamps;
-    if (!(Array.isArray(backendList) && backendList.includes(entityId))) {
-      localUnresponsive.set(entityId, st);
-    }
-    refreshOfflineViews();
-    if (report && entityId.startsWith("light.") && typeof hass?.callWS === "function") {
-      Promise.resolve(
-        hass.callWS({ type: `${DOMAIN}/report_lamp_unresponsive`, entity_id: entityId })
-      ).catch(() => {
-      });
-    }
-  }
-  function clearLocalUnresponsive(entityId) {
-    if (!entityId) return;
-    if (localUnresponsive.delete(entityId)) refreshOfflineViews();
-  }
-
-  // frontend/src/store.ts
-  var setupAsked = null;
-  var lastSetup = null;
-  var setupSeq = 0;
-  var setupPreloaded = false;
-  var preloadWanted = false;
-  function loadSetup(hass, force = false, { preload = true } = {}) {
-    if (hass) roomsHass = hass;
-    if (preload) preloadWanted = true;
-    if (force || !setupAsked) {
-      const seq = ++setupSeq;
-      setupPreloaded = false;
-      const revBefore = shared.data?.config_revision ?? null;
-      const req = hass.callWS({ type: `${DOMAIN}/config` }).then((setup) => {
-        if (seq !== setupSeq) return lastSetup || setup;
-        const fresh = Boolean(lastSetup);
-        lastSetup = setup;
-        if (preloadWanted) {
-          setupPreloaded = true;
-          preloadSceneImages((setup?.zones || []).flatMap((z2) => z2.scenes || []));
-        }
-        roomNames = setupNames(hass, setup);
-        if (revBefore != null && lastConfigRevision == null) lastConfigRevision = revBefore;
-        if (fresh) notifySharedCards();
-        return setup;
-      }).catch((err) => {
-        if (setupAsked === req) setupAsked = null;
-        throw err;
-      });
-      setupAsked = req;
-    } else if (preloadWanted && lastSetup && !setupPreloaded) {
-      setupPreloaded = true;
-      preloadSceneImages((lastSetup?.zones || []).flatMap((z2) => z2.scenes || []));
-    }
-    return setupAsked;
-  }
-  var roomNames = null;
-  var roomIdsTried = null;
-  var roomsHass = null;
-  var lastConfigRevision = null;
-  var setupNames = (hass, setup) => JSON.stringify((setup?.zones ?? []).map((z2) => [
-    hass?.states?.[z2.light_entity_id]?.attributes?.friendly_name ?? null,
-    (z2.area_id ? hass?.areas?.[z2.area_id]?.name : null) ?? null,
-    ...(z2.lamps ?? []).map((l4) => hass?.states?.[l4.entity_id]?.attributes?.friendly_name ?? null),
-    ...(z2.plugs ?? []).map((p4) => hass?.states?.[p4.entity_id]?.attributes?.friendly_name ?? null)
-  ]));
-  function checkRooms(hass = roomsHass) {
-    roomsHass = hass;
-    const setup = lastSetup;
-    if (!hass || !setup) return;
-    const ids = shared.data && Object.keys(shared.data.zone_scenes || {}).sort().join();
-    const newIds = Boolean(
-      ids && ids !== setup.zones.map((z2) => String(z2.zone_id)).sort().join() && ids !== roomIdsTried
-    );
-    const rev = shared.data?.config_revision ?? null;
-    if (rev != null && lastConfigRevision == null) lastConfigRevision = rev;
-    const revChanged = rev != null && lastConfigRevision != null && rev !== lastConfigRevision;
-    const names = setupNames(hass, setup);
-    if (!newIds && !revChanged && names === roomNames) return;
-    const prevIds = roomIdsTried;
-    const prevRev = lastConfigRevision;
-    const prevNames = roomNames;
-    if (newIds && ids) roomIdsTried = ids;
-    if (revChanged) lastConfigRevision = rev;
-    roomNames = names;
-    loadSetup(hass, true).catch(() => {
-      if (newIds && roomIdsTried === ids) roomIdsTried = prevIds;
-      if (revChanged && lastConfigRevision === rev) lastConfigRevision = prevRev;
-      if (roomNames === names) roomNames = prevNames;
-    });
-  }
-  function areaCounts(zones) {
-    const counts = /* @__PURE__ */ new Map();
-    for (const z2 of zones || []) {
-      if (!z2.umbrella && z2.area_id) {
-        counts.set(z2.area_id, (counts.get(z2.area_id) || 0) + 1);
-      }
-    }
-    return counts;
-  }
-  function zoneDisplay(zone, counts) {
-    if (!zone.umbrella && zone.area_id && counts.get(zone.area_id) === 1 && zone.area_name) {
-      return {
-        name: zone.area_name,
-        icon: zone.area_icon || zone.icon || "mdi:lightbulb-group"
-      };
-    }
-    return {
-      name: zone.name,
-      icon: zone.icon || (zone.umbrella ? "mdi:home" : "mdi:lightbulb-group")
-    };
-  }
-  function mergeZonePlugs(zonePlugs, labelledPlugs) {
-    const seen = /* @__PURE__ */ new Set();
-    const out = [];
-    for (const plug of [...zonePlugs ?? [], ...labelledPlugs ?? []]) {
-      if (!plug?.entity_id || seen.has(plug.entity_id)) continue;
-      seen.add(plug.entity_id);
-      out.push(plug);
-    }
-    return out;
-  }
-  function zoneHead(zone, display, allZones = lastSetup?.zones) {
-    const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
-    const lampIds = lamps.map((l4) => l4.entity_id).filter(Boolean);
-    const hasMembers = lampIds.length > 1 || zone.is_group && lampIds.length === 1 && lampIds[0] !== zone.light_entity_id;
-    let plugEntities = [];
-    if (!zone.is_group) {
-      plugEntities = [...new Set((zone.plugs || []).map((p4) => p4.entity_id).filter(Boolean))];
-    } else if (zone.umbrella && allZones?.length) {
-      const zoneLampIds = new Set(lampIds);
-      const seen = /* @__PURE__ */ new Set();
-      for (const z2 of allZones) {
-        if (z2.is_group || !z2.plugs?.length) continue;
-        const innerMatch = z2.light_entity_id && zoneLampIds.has(z2.light_entity_id) || Array.isArray(z2.lamps) && z2.lamps.some((l4) => l4.entity_id && zoneLampIds.has(l4.entity_id));
-        if (!innerMatch) continue;
-        for (const p4 of z2.plugs) {
-          if (p4?.entity_id && !seen.has(p4.entity_id)) {
-            seen.add(p4.entity_id);
-            plugEntities.push(p4.entity_id);
-          }
-        }
-      }
-    }
-    return {
-      type: "custom:scenic-zha-light-bar",
-      entity: zone.light_entity_id,
-      ...hasMembers ? {
-        member_entities: lampIds,
-        member_meta: Object.fromEntries(
-          lamps.filter((l4) => l4.entity_id).map((l4) => [l4.entity_id, { signify: Boolean(l4.signify), dimmable: l4.kind !== "on_off" }])
-        )
-      } : {},
-      ...plugEntities.length ? { plug_entities: plugEntities } : {},
-      name: display.name,
-      icon: display.icon,
-      zone_id: String(zone.zone_id),
-      select_entity_id: zone.select_entity_id || null,
-      scenes: zone.scenes || [],
-      has_signify: Boolean(zone.has_signify),
-      umbrella: Boolean(zone.umbrella)
-    };
-  }
-  function findZone(setup, config) {
-    const zones = setup?.zones || [];
-    if (config.zone_id != null && config.zone_id !== "") {
-      const want = String(config.zone_id);
-      return zones.find((z2) => String(z2.zone_id) === want) || null;
-    }
-    if (config.entity) {
-      return zones.find((z2) => z2.light_entity_id === config.entity) || null;
-    }
-    return null;
-  }
-  function defaultRoomOrder(zones) {
-    const counts = areaCounts(zones);
-    return (zones || []).filter((z2) => !z2.umbrella).sort((a3, b3) => {
-      const fa = a3.floor_level ?? Infinity;
-      const fb = b3.floor_level ?? Infinity;
-      if (fa !== fb) return fa - fb;
-      return zoneDisplay(a3, counts).name.localeCompare(zoneDisplay(b3, counts).name);
-    });
-  }
-  var ScenicZhaStrategy = class extends HTMLElement {
-    // generate() always returns the same static panel view and scenic-zha-app
-    // handles live updates itself, so registry/entity changes must not reset it.
-    static registryDependencies = [];
-    static async generate() {
-      return {
-        views: [{
-          title: "Lights",
-          path: "lights",
-          icon: "mdi:lamps",
-          panel: true,
-          cards: [{ type: "custom:scenic-zha-app" }]
-        }]
-      };
-    }
-  };
-  async function retryLoad(el, onReady, onMiss) {
-    if (!el._hass || !el._config) return;
-    const token = el._token = {};
-    const setup = await loadSetup(el._hass, el._tries > 0).catch(() => null);
-    if (token !== el._token) return;
-    if (onReady(setup)) return;
-    onMiss(setup);
-    if (++el._tries < CARD_TRIES) {
-      el._retryTimer = setTimeout(() => {
-        if (token !== el._token) return;
-        el._token = null;
-        void retryLoad(el, onReady, onMiss);
-      }, CARD_RETRY_S * 1e3);
-    }
-  }
-  function refreshBars(zoneId) {
-    const want = zoneId != null ? String(zoneId) : "";
-    for (const bar of lightBars) {
-      if (!want || String(bar._config?.zone_id ?? "") === want || String(bar._config?.entity ?? "") === want) {
-        bar.refreshShared();
-      }
-    }
-  }
-  function activeZoneScene(hass, zoneId, selectEntityId, fallbackScenes = null) {
-    const zid = zoneId != null && zoneId !== "" ? String(zoneId) : "";
-    const scenes = zid && shared.data?.zone_scenes?.[zid] || zid && findZone(lastSetup, { zone_id: zid })?.scenes || fallbackScenes || [];
-    const pickedKey = String(zoneId ?? selectEntityId ?? "");
-    const picked = pickedKey ? pickedTiles.get(pickedKey) : null;
-    if (picked) return scenes.find((s4) => s4.key === picked.scene?.key) || picked.scene || null;
-    if (!selectEntityId) return null;
-    const selectEntity = hass?.states?.[selectEntityId] || null;
-    if (isStateUnavailable(selectEntity) || !selectEntity) return null;
-    return scenes.find((s4) => s4.name === selectEntity.state || s4.key === selectEntity.state) || null;
-  }
-  function lampScene(entityId) {
-    const own = shared.data?.lamp_scenes?.[entityId];
-    return own ? shared.data?.zone_scenes?.[own.zone_id]?.find((s4) => s4.key === own.key) || null : null;
-  }
-  function listenOnlineWake(onTrigger) {
-    let stopped = false;
-    const stop = () => {
-      if (stopped) return;
-      stopped = true;
-      if (typeof window !== "undefined") window.removeEventListener?.("online", onWake);
-      if (typeof document !== "undefined") document.removeEventListener?.("visibilitychange", onWake);
-    };
-    const onWake = (ev) => {
-      if (ev?.type === "visibilitychange" && typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      stop();
-      onTrigger();
-    };
-    if (typeof window !== "undefined") window.addEventListener?.("online", onWake);
-    if (typeof document !== "undefined") document.addEventListener?.("visibilitychange", onWake);
-    return stop;
-  }
-  function clearSharedWake() {
-    shared.onWake?.();
-    shared.onWake = null;
-  }
-  function notifySharedCards() {
-    for (const c4 of [...shared.cards]) {
-      c4._sharedChanged();
-    }
-  }
-  function dropShared() {
-    if (shared.retry != null) clearTimeout(shared.retry);
-    clearSharedWake();
-    shared.generation += 1;
-    if (shared.onReady) shared.connection?.removeEventListener?.("ready", shared.onReady);
-    if (shared.unsub) Promise.resolve().then(shared.unsub).catch(() => {
-    });
-    Object.assign(shared, { connection: null, onReady: null, unsub: null });
-  }
-  function ensureSharedConnection(hass) {
-    const conn = hass?.connection;
-    if (!conn || shared.connection === conn) return;
-    dropShared();
-    shared.connection = conn;
-    shared.onReady = () => {
-      shared.unsub = null;
-      subscribeShared(conn);
-    };
-    subscribeShared(conn);
-    conn.addEventListener?.("ready", shared.onReady);
-  }
-  function watchShared(hass, card) {
-    shared.cards.add(card);
-    if (shared.data) card._sharedChanged();
-    ensureSharedConnection(hass);
-  }
-  function unwatchShared(card) {
-    shared.cards.delete(card);
-    Promise.resolve().then(() => {
-      if (shared.cards.size || !shared.connection) return;
-      dropShared();
-      shared.data = null;
-    });
-  }
-  function subscribeShared(connection, tries = 0) {
-    if (shared.retry != null) clearTimeout(shared.retry);
-    clearSharedWake();
-    const generation = ++shared.generation;
-    const current = () => generation === shared.generation;
-    connection.subscribeMessage((data) => {
-      if (!current()) return;
-      const prev = shared.data;
-      shared.data = data;
-      reconcileUnresponsive(prev, data);
-      preloadSceneImages(Object.values(data?.zone_scenes || {}).flat());
-      notifySharedCards();
-      checkRooms();
-      for (const fn of [...shared.listeners]) fn(data);
-    }, { type: `${DOMAIN}/subscribe` }, { resubscribe: false }).then(
-      (unsubscribe) => {
-        if (!current()) Promise.resolve().then(unsubscribe).catch(() => {
-        });
-        else shared.unsub = unsubscribe;
-      },
-      () => {
-        if (!current()) return;
-        if (tries < SHARED_TRIES) {
-          shared.retry = setTimeout(() => subscribeShared(connection, tries + 1), SHARED_RETRY_S * 1e3);
-          return;
-        }
-        shared.onWake = listenOnlineWake(() => {
-          shared.onWake = null;
-          if (current() && shared.cards.size && shared.connection === connection) {
-            subscribeShared(connection, 0);
-          }
-        });
-      }
-    );
-  }
-  function changeShared(hass, { type, ...message }, apply) {
-    const prev = shared.data;
-    const next = prev && structuredClone(prev);
-    if (next) {
-      apply(next);
-      shared.data = next;
-      notifySharedCards();
-    }
-    hass.callWS({ type: `${DOMAIN}/${type}`, ...message }).catch((err) => {
-      if (next && shared.data === next) {
-        shared.data = prev;
-        notifySharedCards();
-      }
-      toast(t3("err_could_not_save", hass, { error: errorText(err, hass) }));
-    });
-  }
-  function waitForZoneScene(zoneId, sceneKey, timeoutMs = 1500) {
-    const id = String(zoneId);
-    const findMatch = (data) => {
-      const list = data?.zone_scenes?.[id];
-      return Array.isArray(list) ? list.find((s4) => s4.key === sceneKey && s4.scene_entity_id) || null : null;
-    };
-    const existing = findMatch(shared.data);
-    if (existing) return Promise.resolve(existing);
-    if (!shared.connection) return Promise.resolve(null);
-    return new Promise((resolve) => {
-      let done = false;
-      let timer = null;
-      const onUpdate = (data) => {
-        const match = findMatch(data);
-        if (match) finish(match);
-      };
-      const finish = (value) => {
-        if (done) return;
-        done = true;
-        if (timer != null) clearTimeout(timer);
-        shared.listeners.delete(onUpdate);
-        resolve(value);
-      };
-      shared.listeners.add(onUpdate);
-      timer = setTimeout(() => finish(null), timeoutMs);
-    });
-  }
-  var ERROR_KEYS = {
-    name_taken: "err_name_taken",
-    too_many: "err_too_many",
-    scene_in_use: "err_scene_in_use",
-    unknown_scene: "err_unknown_scene",
-    unauthorized: "err_unauthorized",
-    not_found: "err_not_found",
-    not_loaded: "err_not_loaded"
-  };
-  var errorText = (err, lang = "en") => {
-    const e5 = err;
-    const key = e5?.code && Object.prototype.hasOwnProperty.call(ERROR_KEYS, e5.code) ? ERROR_KEYS[e5.code] : void 0;
-    return e5?.message || (key ? t3(key, lang) : void 0) || e5?.code || String(err);
-  };
-  function toast(message) {
-    document.querySelector("home-assistant")?.dispatchEvent(
-      new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true })
-    );
-  }
-  function catchToast(promise, onErr) {
-    return Promise.resolve(promise).catch((err) => {
-      onErr?.(err);
-      toast(errorText(err));
-    });
-  }
-  function setScenes(hass, zoneId, scenes) {
-    changeShared(hass, { type: "set_scenes", zone_id: zoneId, scenes }, (data) => {
-      data.layouts = data.layouts || {};
-      data.layouts[zoneId] = scenes;
-    });
-  }
-  var roomSceneKeys = (zoneId) => (shared.data?.zone_scenes?.[zoneId] ?? []).filter((s4) => s4.kind !== "saved").map((s4) => s4.key);
-  function setRoomsHass(hass) {
-    roomsHass = hass;
-  }
-
-  // frontend/src/ui.ts
-  function freeScroll(el, { skip } = {}) {
-    let drag = null;
-    const unbind = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-    };
-    const cleanup = () => {
-      drag = null;
-      if (el._glide != null) cancelAnimationFrame(el._glide);
-      unbind();
-    };
-    el.addEventListener("pointerdown", (ev) => {
-      if (el._glide != null) cancelAnimationFrame(el._glide);
-      if (drag || ev.pointerType !== "mouse" || ev.button !== 0 || skip?.(ev)) return;
-      drag = { x: ev.clientX, left: el.scrollLeft, moved: false, v: 0, lx: ev.clientX, lt: ev.timeStamp };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", end);
-      window.addEventListener("pointercancel", end);
-    });
-    const move = (ev) => {
-      if (!drag || el.isConnected === false) {
-        cleanup();
-        return;
-      }
-      const dx = ev.clientX - drag.x;
-      if (!drag.moved && Math.abs(dx) > 5) drag.moved = true;
-      if (!drag.moved || el._lock) return;
-      el.scrollLeft = drag.left - dx;
-      const dt = ev.timeStamp - drag.lt;
-      if (dt > 0) {
-        drag.v = 0.7 * (-(ev.clientX - drag.lx) / dt) + 0.3 * drag.v;
-        drag.lx = ev.clientX;
-        drag.lt = ev.timeStamp;
-      }
-    };
-    const end = (ev) => {
-      if (!drag) return;
-      const { moved, v: v2, lt } = drag;
-      drag = null;
-      unbind();
-      if (!moved || el.isConnected === false) return;
-      const stop = (e5) => e5.stopPropagation();
-      el.addEventListener("click", stop, { capture: true, once: true });
-      setTimeout(() => el.removeEventListener("click", stop, true), 0);
-      if (ev.type === "pointerup" && ev.timeStamp - lt < 80) {
-        let last = performance.now();
-        let speed = v2;
-        const step = (now) => {
-          if (el.isConnected === false) return;
-          const dt = Math.min(32, now - last);
-          const before = el.scrollLeft;
-          last = now;
-          el.scrollLeft += speed * dt;
-          speed *= 0.994 ** dt;
-          if (Math.abs(speed) > 0.02 && el.scrollLeft !== before) el._glide = requestAnimationFrame(step);
-        };
-        el._glide = requestAnimationFrame(step);
-      }
-    };
-  }
-  function makeHaSwitch(className = "ha-sw") {
-    return customElements.get("ha-switch") ? mk("ha-switch", { className }) : mk("input", { type: "checkbox", className });
-  }
-  function syncEditPenButton(btn, editing, { editLabel, doneLabel, lang = "en" } = {}) {
-    const resolvedEdit = editLabel ?? t3("common_edit", lang);
-    const resolvedDone = doneLabel ?? t3("common_done", lang);
-    const on = Boolean(editing);
-    btn.classList.toggle("done", on);
-    if (on) {
-      btn.textContent = resolvedDone;
-      btn.title = resolvedDone;
-      btn.setAttribute("aria-label", resolvedDone);
-    } else {
-      btn.replaceChildren(haIcon("mdi:pencil"));
-      btn.title = resolvedEdit;
-      btn.setAttribute("aria-label", resolvedEdit);
-    }
-    return btn;
-  }
-  function makeEditPenButton(editing, opts) {
-    return syncEditPenButton(mk("button", { type: "button", className: "pen" }), editing, opts);
-  }
-  function keepFocus(host, active, container, fn) {
-    const el = active ? host?.shadowRoot?.activeElement : null;
-    const inContainer = el && (typeof container === "string" ? el.closest?.(container) : container?.contains(el));
-    const id = inContainer ? el.closest?.("[data-id]")?.dataset.id : null;
-    const target = fn();
-    if (id && target) {
-      const match = [...target.children].find((node) => node.dataset?.id === id);
-      match?.focus();
-    }
-  }
-  function onActivate(el, fn) {
-    el.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      fn();
-    });
-    el.addEventListener("keydown", (ev) => {
-      if (ev.target === el && (ev.key === "Enter" || ev.key === " ")) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        fn();
-      }
-    });
-  }
-  function statesChanged(card, hass, ids) {
-    const seen = card._seen;
-    if (!seen || seen.length !== ids.length) {
-      card._seen = ids.map((id) => hass.states[id]);
-      return true;
-    }
-    let changed = false;
-    for (let i7 = 0; i7 < ids.length; i7++) {
-      const state = hass.states[ids[i7]];
-      if (state !== seen[i7]) {
-        seen[i7] = state;
-        changed = true;
-      }
-    }
-    return changed;
-  }
-  function shouldDismissSheetDrag(dy, vy, height) {
-    if (!(dy > 0)) return false;
-    const h3 = Number(height) > 0 ? Number(height) : 400;
-    const threshold = Math.min(120, Math.max(48, Math.round(h3 * 0.28)));
-    return dy >= threshold || dy >= 24 && vy > 0.5;
-  }
-  var under = (el, x2, y3) => {
-    const r5 = el.getBoundingClientRect();
-    return x2 >= r5.left && x2 < r5.right && y3 >= r5.top && y3 < r5.bottom;
-  };
-  function sortable(list, items, active, moved, { handle = null, autoScroll = false, onDrop = null } = {}) {
-    let drag = null;
-    const cancel = () => {
-      if (!drag) return;
-      const { el, timer, raf } = drag;
-      drag = null;
-      if (timer != null) clearTimeout(timer);
-      if (raf != null) cancelAnimationFrame(raf);
-      el.classList.remove("dragging");
-      el.style.transform = "";
-    };
-    const follow = () => {
-      if (!drag) return;
-      const { el, grab, x: x2, y: y3 } = drag;
-      el.style.transform = "";
-      const at = el.getBoundingClientRect();
-      el.style.transform = `translate(${x2 - grab.x - at.left}px, ${y3 - grab.y - at.top}px)`;
-    };
-    const hover = () => {
-      if (!drag) return;
-      const current = drag;
-      const all = items();
-      const over = all.find((item) => item !== current.el && under(item, current.x, current.y));
-      if (over) over[all.indexOf(over) > all.indexOf(current.el) ? "after" : "before"](current.el);
-      follow();
-    };
-    const edge = () => {
-      if (!drag?.dragging || list.isConnected === false) {
-        cancel();
-        return;
-      }
-      const r5 = list.getBoundingClientRect();
-      const d3 = drag.x > r5.right - 56 ? 1 : drag.x < r5.left + 56 ? -1 : 0;
-      if (d3) {
-        list.scrollLeft += d3 * 9;
-        hover();
-      }
-      if (drag) drag.raf = requestAnimationFrame(edge);
-    };
-    const ids = () => items().map((el) => el.dataset.id ?? "");
-    const pickUp = () => {
-      if (!drag || list.isConnected === false) {
-        cancel();
-        return;
-      }
-      if (drag.timer != null) clearTimeout(drag.timer);
-      drag.timer = null;
-      drag.dragging = true;
-      drag.el.classList.add("dragging");
-      try {
-        list.setPointerCapture(drag.pointer);
-      } catch {
-      }
-      follow();
-      if (autoScroll) drag.raf = requestAnimationFrame(edge);
-    };
-    const drop = (ev) => {
-      if (!drag || ev.pointerId !== drag.pointer) return;
-      const { el, timer, dragging, raf, startIds } = drag;
-      drag = null;
-      if (timer != null) clearTimeout(timer);
-      if (raf != null) cancelAnimationFrame(raf);
-      el.classList.remove("dragging");
-      el.style.transform = "";
-      const after = ids();
-      if (dragging && after.some((id, i7) => id !== startIds[i7])) moved(after);
-      if (dragging) onDrop?.();
-    };
-    list.addEventListener("pointerdown", (ev) => {
-      if (drag) return;
-      const target = ev.target;
-      const el = active() && ev.button === 0 && target ? items().find((item) => item.contains(target)) : void 0;
-      const button = target?.closest("button") ?? null;
-      const held = handle && target ? target.closest(handle) : null;
-      if (!el || button && button !== el && !held) return;
-      const touch = ev.pointerType === "touch";
-      if (handle && touch && !held) return;
-      const at = el.getBoundingClientRect();
-      drag = {
-        el,
-        pointer: ev.pointerId,
-        x: ev.clientX,
-        y: ev.clientY,
-        from: [ev.clientX, ev.clientY],
-        grab: { x: ev.clientX - at.left, y: ev.clientY - at.top },
-        dragging: false,
-        startIds: ids(),
-        timer: touch && !handle ? setTimeout(pickUp, PICK_UP_MS) : null,
-        raf: null
-      };
-    });
-    list.addEventListener("pointermove", (ev) => {
-      if (!drag || ev.pointerId !== drag.pointer) return;
-      drag.x = ev.clientX;
-      drag.y = ev.clientY;
-      if (!drag.dragging) {
-        if (Math.hypot(drag.x - drag.from[0], drag.y - drag.from[1]) < 6) return;
-        if (drag.timer) {
-          drop(ev);
-          return;
-        }
-        pickUp();
-      }
-      hover();
-    });
-    list.addEventListener("pointerup", drop);
-    list.addEventListener("pointercancel", drop);
-    list.addEventListener("contextmenu", (ev) => {
-      if (active()) ev.preventDefault();
-    });
-    list.addEventListener("keydown", (ev) => {
-      const stepMap = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
-      const step = stepMap[ev.key];
-      const all = items();
-      const target = ev.target;
-      const from = target ? all.indexOf(target) : -1;
-      if (!active() || !step || from < 0 || !target) return;
-      ev.preventDefault();
-      const to = all[from + step];
-      if (!to) return;
-      to[step > 0 ? "after" : "before"](target);
-      moved(ids());
-      target.focus();
-    });
-    const hold = (ev) => {
-      if (drag?.dragging) ev.preventDefault();
-    };
-    let holding = false;
-    return {
-      isDragging() {
-        return Boolean(drag?.dragging);
-      },
-      sync() {
-        if (active() === holding) return;
-        holding = active();
-        if (holding) list.addEventListener("touchmove", hold, { passive: false });
-        else list.removeEventListener("touchmove", hold);
-      },
-      destroy() {
-        cancel();
-        if (holding) {
-          holding = false;
-          list.removeEventListener("touchmove", hold);
-        }
-      }
-    };
-  }
-  function attachScrollButtons(el, slot, label, lang = "en") {
-    const nav = mk("div", { className: "snav", hidden: true });
-    const makeBtn = (icon, dir, titleKey, labelKey) => {
-      const btn = mk("button", { type: "button", className: "sbtn", title: t3(titleKey, lang) }, haIcon(`mdi:${icon}`));
-      btn.setAttribute("aria-label", t3(labelKey, lang, { label }));
-      btn.addEventListener("click", () => scrollByDir(dir));
-      return btn;
-    };
-    const sync = () => {
-      const max = Math.max(0, el.scrollWidth - el.clientWidth);
-      const overflows = max > 2;
-      nav.hidden = !overflows;
-      prev.disabled = !overflows || el.scrollLeft <= 1;
-      next.disabled = !overflows || el.scrollLeft >= max - 1;
-    };
-    let raf = null;
-    const scheduleSync = () => {
-      sync();
-      if (typeof requestAnimationFrame !== "function" || raf !== null) return;
-      raf = requestAnimationFrame(() => {
-        raf = null;
-        sync();
-      });
-    };
-    const scrollByDir = (dir) => {
-      if (typeof cancelAnimationFrame === "function" && el._glide != null) cancelAnimationFrame(el._glide);
-      const max = Math.max(0, el.scrollWidth - el.clientWidth);
-      const step = Math.max(120, Math.round(el.clientWidth * 0.8));
-      const target = Math.max(0, Math.min(max, el.scrollLeft + dir * step));
-      const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-      if (typeof el.scrollTo === "function") {
-        el.scrollTo({ left: target, behavior: reduced ? "auto" : "smooth" });
-      } else {
-        el.scrollLeft = target;
-      }
-      sync();
-    };
-    const prev = makeBtn("chevron-left", -1, "ui_scroll_left", "ui_scroll_label_left");
-    const next = makeBtn("chevron-right", 1, "ui_scroll_right", "ui_scroll_label_right");
-    nav.append(prev, next);
-    slot.append(nav);
-    const finePointer = typeof matchMedia !== "function" || matchMedia("(hover: hover) and (pointer: fine)").matches;
-    if (finePointer) el.addEventListener("scroll", sync, { passive: true });
-    el._syncScrollNav = scheduleSync;
-    scheduleSync();
-    return { nav, prev, next, sync: scheduleSync };
-  }
-  function applyEntityOrder(items, order, getId = (item) => item.entity_id) {
-    if (!Array.isArray(items) || !Array.isArray(order) || !order.length) return items ? [...items] : [];
-    const at = new Map(order.map((id, i7) => [String(id), i7]));
-    return [...items].sort((a3, b3) => (at.get(String(getId(a3))) ?? order.length) - (at.get(String(getId(b3))) ?? order.length));
-  }
-  function makeGripHandle(title, lang = "en") {
-    const handle = mk("span", { className: "handle", title: title ?? t3("ui_hold_drag_move", lang) });
-    handle.setAttribute("aria-hidden", "true");
-    handle.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>`;
-    return handle;
-  }
-  function openHaEditor(domain, configId) {
-    const safeDomain = domain === "script" ? "script" : "automation";
-    navigateHa(`/config/${safeDomain}/edit/${encodeURIComponent(String(configId))}`);
-  }
-  function scrollingAncestor(el) {
-    let node = el;
-    while (node) {
-      if (node.scrollHeight > node.clientHeight + 1) {
-        const oy = typeof getComputedStyle === "function" ? getComputedStyle(node).overflowY : "";
-        if (oy === "auto" || oy === "scroll" || oy === "overlay") return node;
-      }
-      const root = node.getRootNode?.();
-      node = node.parentElement || (root instanceof ShadowRoot ? root.host : null);
-    }
-    return document.scrollingElement || document.documentElement || null;
-  }
-  function navigateHa(path) {
-    history.pushState(null, "", path);
-    window.dispatchEvent(new CustomEvent("location-changed"));
-  }
-  function makeRangeSlider({
-    min,
-    max,
-    step = 1,
-    value,
-    ariaLabel = "",
-    disabled = false,
-    ticks = 0,
-    onInput,
-    onChange
-  }) {
-    const fill = mk("span", { className: "rng-fill" });
-    const tickEls = [];
-    const trackKids = [fill];
-    if (ticks >= 2) {
-      const ticksWrap = mk("span", { className: "rng-ticks" });
-      for (let i7 = 0; i7 < ticks; i7++) {
-        const dot = mk("span", { className: "rng-tick" });
-        if (dot.style) dot.style.left = `${i7 / (ticks - 1) * 100}%`;
-        dot.setAttribute("data-step", String(i7 + 1));
-        tickEls.push(dot);
-        ticksWrap.append(dot);
-      }
-      trackKids.push(ticksWrap);
-    }
-    const track = mk("span", { className: "rng-track" }, ...trackKids);
-    track.setAttribute("aria-hidden", "true");
-    const wrap = mk("span", { className: ticks >= 2 ? "rng stepped" : "rng" }, track);
-    const sync = (val, nextMin = Number(input.min), nextMax = Number(input.max), nextDisabled = input.disabled) => {
-      const span = nextMax - nextMin;
-      const frac = span > 0 ? Math.max(0, Math.min(1, (Number(val) - nextMin) / span)) : 0;
-      wrap.style?.setProperty?.("--frac", String(frac));
-      wrap.setAttribute("data-empty", String(span <= 0 || frac <= 0));
-      wrap.setAttribute("data-full", String(span > 0 && frac >= 1));
-      wrap.setAttribute("data-disabled", String(Boolean(nextDisabled)));
-      if (tickEls.length) {
-        const activeIdx = Math.round(frac * (tickEls.length - 1));
-        tickEls.forEach((dot, i7) => {
-          dot.setAttribute("data-passed", String(i7 < activeIdx));
-          dot.setAttribute("data-current", String(i7 === activeIdx));
-        });
-      }
-    };
-    const input = mk("input", {
-      type: "range",
-      min: String(min),
-      max: String(max),
-      step: String(step),
-      value: String(value),
-      ...ariaLabel ? { ariaLabel } : {},
-      ...disabled ? { disabled: true } : {},
-      oninput: (e5) => {
-        const v2 = Number(e5.target.value);
-        sync(v2);
-        onInput?.(v2, e5);
-      },
-      ...onChange ? {
-        onchange: (e5) => {
-          const v2 = Number(e5.target.value);
-          sync(v2);
-          onChange(v2, e5);
-        }
-      } : {}
-    });
-    if (ariaLabel) input.setAttribute("aria-label", ariaLabel);
-    wrap.append(input);
-    sync(value, min, max, disabled);
-    return { wrap, input, sync };
-  }
-
-  // frontend/src/sheet.ts
-  function deepActiveElement(root = document) {
-    let cur = root?.activeElement ?? null;
-    while (cur && cur.shadowRoot?.activeElement) {
-      cur = cur.shadowRoot.activeElement;
-    }
-    return cur ?? null;
-  }
-  function closeAllSheets() {
-    for (const sheet of [...openSheets]) sheet.close();
-  }
-  var SHEET_DRAG_SKIP = 'input, textarea, select, [role="slider"], ha-slider, ha-switch, .lp-wheel, .lp-ct-disc, .handle';
-  var ScenicZhaSheet = class extends i4 {
-    static styles = i`
+"use strict";(()=>{/**
+ * @license
+ * Copyright 2019 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var An=globalThis,Mn=An.ShadowRoot&&(An.ShadyCSS===void 0||An.ShadyCSS.nativeShadow)&&"adoptedStyleSheets"in Document.prototype&&"replace"in CSSStyleSheet.prototype,Ui=Symbol(),Us=new WeakMap,Zt=class{constructor(e,t,n){if(this._$cssResult$=!0,n!==Ui)throw Error("CSSResult is not constructable. Use `unsafeCSS` or `css` instead.");this.cssText=e,this.t=t}get styleSheet(){let e=this.o,t=this.t;if(Mn&&e===void 0){let n=t!==void 0&&t.length===1;n&&(e=Us.get(t)),e===void 0&&((this.o=e=new CSSStyleSheet).replaceSync(this.cssText),n&&Us.set(t,e))}return e}toString(){return this.cssText}},we=i=>new Zt(typeof i=="string"?i:i+"",void 0,Ui),L=(i,...e)=>{let t=i.length===1?i[0]:e.reduce((n,s,r)=>n+(o=>{if(o._$cssResult$===!0)return o.cssText;if(typeof o=="number")return o;throw Error("Value passed to 'css' function must be a 'css' function result: "+o+". Use 'unsafeCSS' to pass non-literal values, but take care to ensure page security.")})(s)+i[r+1],i[0]);return new Zt(t,i,Ui)},Ws=(i,e)=>{if(Mn)i.adoptedStyleSheets=e.map(t=>t instanceof CSSStyleSheet?t:t.styleSheet);else for(let t of e){let n=document.createElement("style"),s=An.litNonce;s!==void 0&&n.setAttribute("nonce",s),n.textContent=t.cssText,i.appendChild(n)}},Wi=Mn?i=>i:i=>i instanceof CSSStyleSheet?(e=>{let t="";for(let n of e.cssRules)t+=n.cssText;return we(t)})(i):i;/**
+ * @license
+ * Copyright 2017 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var{is:Ho,defineProperty:Bo,getOwnPropertyDescriptor:zo,getOwnPropertyNames:Do,getOwnPropertySymbols:No,getPrototypeOf:Io}=Object,Ln=globalThis,Vs=Ln.trustedTypes,Oo=Vs?Vs.emptyScript:"",Ko=Ln.reactiveElementPolyfillSupport,Yt=(i,e)=>i,Vi={toAttribute(i,e){switch(e){case Boolean:i=i?Oo:null;break;case Object:case Array:i=i==null?i:JSON.stringify(i)}return i},fromAttribute(i,e){let t=i;switch(e){case Boolean:t=i!==null;break;case Number:t=i===null?null:Number(i);break;case Object:case Array:try{t=JSON.parse(i)}catch{t=null}}return t}},Gs=(i,e)=>!Ho(i,e),js={attribute:!0,type:String,converter:Vi,reflect:!1,useDefault:!1,hasChanged:Gs};Symbol.metadata??=Symbol("metadata"),Ln.litPropertyMetadata??=new WeakMap;var Pe=class extends HTMLElement{static addInitializer(e){this._$Ei(),(this.l??=[]).push(e)}static get observedAttributes(){return this.finalize(),this._$Eh&&[...this._$Eh.keys()]}static createProperty(e,t=js){if(t.state&&(t.attribute=!1),this._$Ei(),this.prototype.hasOwnProperty(e)&&((t=Object.create(t)).wrapped=!0),this.elementProperties.set(e,t),!t.noAccessor){let n=Symbol(),s=this.getPropertyDescriptor(e,n,t);s!==void 0&&Bo(this.prototype,e,s)}}static getPropertyDescriptor(e,t,n){let{get:s,set:r}=zo(this.prototype,e)??{get(){return this[t]},set(o){this[t]=o}};return{get:s,set(o){let l=s?.call(this);r?.call(this,o),this.requestUpdate(e,l,n)},configurable:!0,enumerable:!0}}static getPropertyOptions(e){return this.elementProperties.get(e)??js}static _$Ei(){if(this.hasOwnProperty(Yt("elementProperties")))return;let e=Io(this);e.finalize(),e.l!==void 0&&(this.l=[...e.l]),this.elementProperties=new Map(e.elementProperties)}static finalize(){if(this.hasOwnProperty(Yt("finalized")))return;if(this.finalized=!0,this._$Ei(),this.hasOwnProperty(Yt("properties"))){let t=this.properties,n=[...Do(t),...No(t)];for(let s of n)this.createProperty(s,t[s])}let e=this[Symbol.metadata];if(e!==null){let t=litPropertyMetadata.get(e);if(t!==void 0)for(let[n,s]of t)this.elementProperties.set(n,s)}this._$Eh=new Map;for(let[t,n]of this.elementProperties){let s=this._$Eu(t,n);s!==void 0&&this._$Eh.set(s,t)}this.elementStyles=this.finalizeStyles(this.styles)}static finalizeStyles(e){let t=[];if(Array.isArray(e)){let n=new Set(e.flat(1/0).reverse());for(let s of n)t.unshift(Wi(s))}else e!==void 0&&t.push(Wi(e));return t}static _$Eu(e,t){let n=t.attribute;return n===!1?void 0:typeof n=="string"?n:typeof e=="string"?e.toLowerCase():void 0}constructor(){super(),this._$Ep=void 0,this.isUpdatePending=!1,this.hasUpdated=!1,this._$Em=null,this._$Ev()}_$Ev(){this._$ES=new Promise(e=>this.enableUpdating=e),this._$AL=new Map,this._$E_(),this.requestUpdate(),this.constructor.l?.forEach(e=>e(this))}addController(e){(this._$EO??=new Set).add(e),this.renderRoot!==void 0&&this.isConnected&&e.hostConnected?.()}removeController(e){this._$EO?.delete(e)}_$E_(){let e=new Map,t=this.constructor.elementProperties;for(let n of t.keys())this.hasOwnProperty(n)&&(e.set(n,this[n]),delete this[n]);e.size>0&&(this._$Ep=e)}createRenderRoot(){let e=this.shadowRoot??this.attachShadow(this.constructor.shadowRootOptions);return Ws(e,this.constructor.elementStyles),e}connectedCallback(){this.renderRoot??=this.createRenderRoot(),this.enableUpdating(!0),this._$EO?.forEach(e=>e.hostConnected?.())}enableUpdating(e){}disconnectedCallback(){this._$EO?.forEach(e=>e.hostDisconnected?.())}attributeChangedCallback(e,t,n){this._$AK(e,n)}_$ET(e,t){let n=this.constructor.elementProperties.get(e),s=this.constructor._$Eu(e,n);if(s!==void 0&&n.reflect===!0){let r=(n.converter?.toAttribute!==void 0?n.converter:Vi).toAttribute(t,n.type);this._$Em=e,r==null?this.removeAttribute(s):this.setAttribute(s,r),this._$Em=null}}_$AK(e,t){let n=this.constructor,s=n._$Eh.get(e);if(s!==void 0&&this._$Em!==s){let r=n.getPropertyOptions(s),o=typeof r.converter=="function"?{fromAttribute:r.converter}:r.converter?.fromAttribute!==void 0?r.converter:Vi;this._$Em=s;let l=o.fromAttribute(t,r.type);this[s]=l??this._$Ej?.get(s)??l,this._$Em=null}}requestUpdate(e,t,n,s=!1,r){if(e!==void 0){let o=this.constructor;if(s===!1&&(r=this[e]),n??=o.getPropertyOptions(e),!((n.hasChanged??Gs)(r,t)||n.useDefault&&n.reflect&&r===this._$Ej?.get(e)&&!this.hasAttribute(o._$Eu(e,n))))return;this.C(e,t,n)}this.isUpdatePending===!1&&(this._$ES=this._$EP())}C(e,t,{useDefault:n,reflect:s,wrapped:r},o){n&&!(this._$Ej??=new Map).has(e)&&(this._$Ej.set(e,o??t??this[e]),r!==!0||o!==void 0)||(this._$AL.has(e)||(this.hasUpdated||n||(t=void 0),this._$AL.set(e,t)),s===!0&&this._$Em!==e&&(this._$Eq??=new Set).add(e))}async _$EP(){this.isUpdatePending=!0;try{await this._$ES}catch(t){Promise.reject(t)}let e=this.scheduleUpdate();return e!=null&&await e,!this.isUpdatePending}scheduleUpdate(){return this.performUpdate()}performUpdate(){if(!this.isUpdatePending)return;if(!this.hasUpdated){if(this.renderRoot??=this.createRenderRoot(),this._$Ep){for(let[s,r]of this._$Ep)this[s]=r;this._$Ep=void 0}let n=this.constructor.elementProperties;if(n.size>0)for(let[s,r]of n){let{wrapped:o}=r,l=this[s];o!==!0||this._$AL.has(s)||l===void 0||this.C(s,void 0,r,l)}}let e=!1,t=this._$AL;try{e=this.shouldUpdate(t),e?(this.willUpdate(t),this._$EO?.forEach(n=>n.hostUpdate?.()),this.update(t)):this._$EM()}catch(n){throw e=!1,this._$EM(),n}e&&this._$AE(t)}willUpdate(e){}_$AE(e){this._$EO?.forEach(t=>t.hostUpdated?.()),this.hasUpdated||(this.hasUpdated=!0,this.firstUpdated(e)),this.updated(e)}_$EM(){this._$AL=new Map,this.isUpdatePending=!1}get updateComplete(){return this.getUpdateComplete()}getUpdateComplete(){return this._$ES}shouldUpdate(e){return!0}update(e){this._$Eq&&=this._$Eq.forEach(t=>this._$ET(t,this[t])),this._$EM()}updated(e){}firstUpdated(e){}};Pe.elementStyles=[],Pe.shadowRootOptions={mode:"open"},Pe[Yt("elementProperties")]=new Map,Pe[Yt("finalized")]=new Map,Ko?.({ReactiveElement:Pe}),(Ln.reactiveElementVersions??=[]).push("2.1.2");/**
+ * @license
+ * Copyright 2017 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var Gi=globalThis,qs=i=>i,Pn=Gi.trustedTypes,Zs=Pn?Pn.createPolicy("lit-html",{createHTML:i=>i}):void 0,qi="$lit$",He=`lit$${Math.random().toFixed(9).slice(2)}$`,Zi="?"+He,Fo=`<${Zi}>`,it=document,Jt=()=>it.createComment(""),Qt=i=>i===null||typeof i!="object"&&typeof i!="function",Yi=Array.isArray,tr=i=>Yi(i)||typeof i?.[Symbol.iterator]=="function",ji=`[ 	
+\f\r]`,Xt=/<(?:(!--|\/[^a-zA-Z])|(\/?[a-zA-Z][^>\s]*)|(\/?$))/g,Ys=/-->/g,Xs=/>/g,tt=RegExp(`>|${ji}(?:([^\\s"'>=/]+)(${ji}*=${ji}*(?:[^ 	
+\f\r"'\`<>=]|("|')|))|$)`,"g"),Js=/'/g,Qs=/"/g,nr=/^(?:script|style|textarea|title)$/i,Xi=i=>(e,...t)=>({_$litType$:i,strings:e,values:t}),y=Xi(1),Za=Xi(2),Ya=Xi(3),X=Symbol.for("lit-noChange"),x=Symbol.for("lit-nothing"),er=new WeakMap,nt=it.createTreeWalker(it,129);function ir(i,e){if(!Yi(i)||!i.hasOwnProperty("raw"))throw Error("invalid template strings array");return Zs!==void 0?Zs.createHTML(e):e}var sr=(i,e)=>{let t=i.length-1,n=[],s,r=e===2?"<svg>":e===3?"<math>":"",o=Xt;for(let l=0;l<t;l++){let a=i[l],c,d,h=-1,p=0;for(;p<a.length&&(o.lastIndex=p,d=o.exec(a),d!==null);)p=o.lastIndex,o===Xt?d[1]==="!--"?o=Ys:d[1]!==void 0?o=Xs:d[2]!==void 0?(nr.test(d[2])&&(s=RegExp("</"+d[2],"g")),o=tt):d[3]!==void 0&&(o=tt):o===tt?d[0]===">"?(o=s??Xt,h=-1):d[1]===void 0?h=-2:(h=o.lastIndex-d[2].length,c=d[1],o=d[3]===void 0?tt:d[3]==='"'?Qs:Js):o===Qs||o===Js?o=tt:o===Ys||o===Xs?o=Xt:(o=tt,s=void 0);let m=o===tt&&i[l+1].startsWith("/>")?" ":"";r+=o===Xt?a+Fo:h>=0?(n.push(c),a.slice(0,h)+qi+a.slice(h)+He+m):a+He+(h===-2?l:m)}return[ir(i,r+(i[t]||"<?>")+(e===2?"</svg>":e===3?"</math>":"")),n]},en=class i{constructor({strings:e,_$litType$:t},n){let s;this.parts=[];let r=0,o=0,l=e.length-1,a=this.parts,[c,d]=sr(e,t);if(this.el=i.createElement(c,n),nt.currentNode=this.el.content,t===2||t===3){let h=this.el.content.firstChild;h.replaceWith(...h.childNodes)}for(;(s=nt.nextNode())!==null&&a.length<l;){if(s.nodeType===1){if(s.hasAttributes())for(let h of s.getAttributeNames())if(h.endsWith(qi)){let p=d[o++],m=s.getAttribute(h).split(He),f=/([.?@])?(.*)/.exec(p);a.push({type:1,index:r,name:f[2],strings:m,ctor:f[1]==="."?Bn:f[1]==="?"?zn:f[1]==="@"?Dn:rt}),s.removeAttribute(h)}else h.startsWith(He)&&(a.push({type:6,index:r}),s.removeAttribute(h));if(nr.test(s.tagName)){let h=s.textContent.split(He),p=h.length-1;if(p>0){s.textContent=Pn?Pn.emptyScript:"";for(let m=0;m<p;m++)s.append(h[m],Jt()),nt.nextNode(),a.push({type:2,index:++r});s.append(h[p],Jt())}}}else if(s.nodeType===8)if(s.data===Zi)a.push({type:2,index:r});else{let h=-1;for(;(h=s.data.indexOf(He,h+1))!==-1;)a.push({type:7,index:r}),h+=He.length-1}r++}}static createElement(e,t){let n=it.createElement("template");return n.innerHTML=e,n}};function st(i,e,t=i,n){if(e===X)return e;let s=n!==void 0?t._$Co?.[n]:t._$Cl,r=Qt(e)?void 0:e._$litDirective$;return s?.constructor!==r&&(s?._$AO?.(!1),r===void 0?s=void 0:(s=new r(i),s._$AT(i,t,n)),n!==void 0?(t._$Co??=[])[n]=s:t._$Cl=s),s!==void 0&&(e=st(i,s._$AS(i,e.values),s,n)),e}var Hn=class{constructor(e,t){this._$AV=[],this._$AN=void 0,this._$AD=e,this._$AM=t}get parentNode(){return this._$AM.parentNode}get _$AU(){return this._$AM._$AU}u(e){let{el:{content:t},parts:n}=this._$AD,s=(e?.creationScope??it).importNode(t,!0);nt.currentNode=s;let r=nt.nextNode(),o=0,l=0,a=n[0];for(;a!==void 0;){if(o===a.index){let c;a.type===2?c=new vt(r,r.nextSibling,this,e):a.type===1?c=new a.ctor(r,a.name,a.strings,this,e):a.type===6&&(c=new Nn(r,this,e)),this._$AV.push(c),a=n[++l]}o!==a?.index&&(r=nt.nextNode(),o++)}return nt.currentNode=it,s}p(e){let t=0;for(let n of this._$AV)n!==void 0&&(n.strings!==void 0?(n._$AI(e,n,t),t+=n.strings.length-2):n._$AI(e[t])),t++}},vt=class i{get _$AU(){return this._$AM?._$AU??this._$Cv}constructor(e,t,n,s){this.type=2,this._$AH=x,this._$AN=void 0,this._$AA=e,this._$AB=t,this._$AM=n,this.options=s,this._$Cv=s?.isConnected??!0}get parentNode(){let e=this._$AA.parentNode,t=this._$AM;return t!==void 0&&e?.nodeType===11&&(e=t.parentNode),e}get startNode(){return this._$AA}get endNode(){return this._$AB}_$AI(e,t=this){e=st(this,e,t),Qt(e)?e===x||e==null||e===""?(this._$AH!==x&&this._$AR(),this._$AH=x):e!==this._$AH&&e!==X&&this._(e):e._$litType$!==void 0?this.$(e):e.nodeType!==void 0?this.T(e):tr(e)?this.k(e):this._(e)}O(e){return this._$AA.parentNode.insertBefore(e,this._$AB)}T(e){this._$AH!==e&&(this._$AR(),this._$AH=this.O(e))}_(e){this._$AH!==x&&Qt(this._$AH)?this._$AA.nextSibling.data=e:this.T(it.createTextNode(e)),this._$AH=e}$(e){let{values:t,_$litType$:n}=e,s=typeof n=="number"?this._$AC(e):(n.el===void 0&&(n.el=en.createElement(ir(n.h,n.h[0]),this.options)),n);if(this._$AH?._$AD===s)this._$AH.p(t);else{let r=new Hn(s,this),o=r.u(this.options);r.p(t),this.T(o),this._$AH=r}}_$AC(e){let t=er.get(e.strings);return t===void 0&&er.set(e.strings,t=new en(e)),t}k(e){Yi(this._$AH)||(this._$AH=[],this._$AR());let t=this._$AH,n,s=0;for(let r of e)s===t.length?t.push(n=new i(this.O(Jt()),this.O(Jt()),this,this.options)):n=t[s],n._$AI(r),s++;s<t.length&&(this._$AR(n&&n._$AB.nextSibling,s),t.length=s)}_$AR(e=this._$AA.nextSibling,t){for(this._$AP?.(!1,!0,t);e!==this._$AB;){let n=qs(e).nextSibling;qs(e).remove(),e=n}}setConnected(e){this._$AM===void 0&&(this._$Cv=e,this._$AP?.(e))}},rt=class{get tagName(){return this.element.tagName}get _$AU(){return this._$AM._$AU}constructor(e,t,n,s,r){this.type=1,this._$AH=x,this._$AN=void 0,this.element=e,this.name=t,this._$AM=s,this.options=r,n.length>2||n[0]!==""||n[1]!==""?(this._$AH=Array(n.length-1).fill(new String),this.strings=n):this._$AH=x}_$AI(e,t=this,n,s){let r=this.strings,o=!1;if(r===void 0)e=st(this,e,t,0),o=!Qt(e)||e!==this._$AH&&e!==X,o&&(this._$AH=e);else{let l=e,a,c;for(e=r[0],a=0;a<r.length-1;a++)c=st(this,l[n+a],t,a),c===X&&(c=this._$AH[a]),o||=!Qt(c)||c!==this._$AH[a],c===x?e=x:e!==x&&(e+=(c??"")+r[a+1]),this._$AH[a]=c}o&&!s&&this.j(e)}j(e){e===x?this.element.removeAttribute(this.name):this.element.setAttribute(this.name,e??"")}},Bn=class extends rt{constructor(){super(...arguments),this.type=3}j(e){this.element[this.name]=e===x?void 0:e}},zn=class extends rt{constructor(){super(...arguments),this.type=4}j(e){this.element.toggleAttribute(this.name,!!e&&e!==x)}},Dn=class extends rt{constructor(e,t,n,s,r){super(e,t,n,s,r),this.type=5}_$AI(e,t=this){if((e=st(this,e,t,0)??x)===X)return;let n=this._$AH,s=e===x&&n!==x||e.capture!==n.capture||e.once!==n.once||e.passive!==n.passive,r=e!==x&&(n===x||s);s&&this.element.removeEventListener(this.name,this,n),r&&this.element.addEventListener(this.name,this,e),this._$AH=e}handleEvent(e){typeof this._$AH=="function"?this._$AH.call(this.options?.host??this.element,e):this._$AH.handleEvent(e)}},Nn=class{constructor(e,t,n){this.element=e,this.type=6,this._$AN=void 0,this._$AM=t,this.options=n}get _$AU(){return this._$AM._$AU}_$AI(e){st(this,e)}},rr={M:qi,P:He,A:Zi,C:1,L:sr,R:Hn,D:tr,V:st,I:vt,H:rt,N:zn,U:Dn,B:Bn,F:Nn},Uo=Gi.litHtmlPolyfillSupport;Uo?.(en,vt),(Gi.litHtmlVersions??=[]).push("3.3.3");var or=(i,e,t)=>{let n=t?.renderBefore??e,s=n._$litPart$;if(s===void 0){let r=t?.renderBefore??null;n._$litPart$=s=new vt(e.insertBefore(Jt(),r),r,void 0,t??{})}return s._$AI(i),s};/**
+ * @license
+ * Copyright 2017 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var Ji=globalThis,G=class extends Pe{constructor(){super(...arguments),this.renderOptions={host:this},this._$Do=void 0}createRenderRoot(){let e=super.createRenderRoot();return this.renderOptions.renderBefore??=e.firstChild,e}update(e){let t=this.render();this.hasUpdated||(this.renderOptions.isConnected=this.isConnected),super.update(e),this._$Do=or(t,this.renderRoot,this.renderOptions)}connectedCallback(){super.connectedCallback(),this._$Do?.setConnected(!0)}disconnectedCallback(){super.disconnectedCallback(),this._$Do?.setConnected(!1)}render(){return X}};G._$litElement$=!0,G.finalized=!0,Ji.litElementHydrateSupport?.({LitElement:G});var Wo=Ji.litElementPolyfillSupport;Wo?.({LitElement:G});(Ji.litElementVersions??=[]).push("4.2.2");/**
+ * @license
+ * Copyright 2022 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var V=[255,193,7],St=370,se=2e3,re=6500,We=1e3,ot=2e4,Vo=25e3,jo=1667,tn=[[1e3,.6528,.3445],[1100,.6383,.3567],[1200,.625,.3675],[1300,.6119,.3772],[1400,.5987,.3858],[1500,.5857,.3931],[1600,.5732,.3993],[1667,.564638,.402887]];function ie(i){if(!Array.isArray(i)||i.length<3)return null;let e=[0,1,2].map(t=>Number(i[t]));return e.every(Number.isFinite)?e.map(t=>Math.max(0,Math.min(255,Math.round(t)))):null}function le(i){let[e,t,n]=i,s=Math.max(e,t,n),r=s-Math.min(e,t,n),o=r&&(s===e?(t-n)/r:s===t?2+(n-e)/r:4+(e-t)/r);return[60*(o<0?o+6:o),s&&r/s,s]}function he(i,e,t){let n=(i%360+360)%360,s=r=>{let o=(r+n/60)%6;return Math.round(t-t*e*Math.max(Math.min(o,4-o,1),0))};return[s(5),s(3),s(1)]}function Ee(i){let e=ie(i);if(!e)return V;let[t,n,s]=le(e);if(n<.1){let l=Math.max(0,Math.min(1,(e[0]-e[2])/255/.12));return l<.35?he(205,.2+.2*(.35-l)/.35,242):he(46,.18+.3*l,245)}let r=n,o=s;return r<.4?r=.4+(r-.1)*.35:(r=Math.min(1,Math.pow(r,1.35)+.04),o=Math.round(o*(.95+.05*(1-r)))),he((t+360)%360,r,o)}function ts(i,e){let t=Ee(i),[n,s,r]=le(t);return he(n+e,s>.08?Math.max(s,.25):s,r)}function Go(i,e){let[t,n,s]=le(i);return he(t+e,n,s)}function dr(i,e){let[t,n]=le(i),[s,r]=le(e),o=Math.min(Math.abs(t-s),360-Math.abs(t-s));return n>=.15&&r>=.15&&o>=24||Math.abs(n-r)>=.35}function qo(i,e){return Math.max(Math.abs(i[0]-e[0]),Math.abs(i[1]-e[1]),Math.abs(i[2]-e[2]))>18}function Qi(i,e=4,t=dr){let n=[];for(let s of i||[]){let r=ie(s);if(!r)continue;let o=Ee(r);if(n.every(l=>t(o,l))&&(n.push(o),n.length>=e))break}return n}function xt(i){let e=Number.isFinite(i)&&i>0?i:St;return q(1e6/e)}function ar(i){if(Array.isArray(i?.xy_colors)&&i.xy_colors.length){let t=i.xy_colors.map(n=>nn(n)).filter(n=>n!==null);if(t.length)return t}let e=i?.color_temperature;if(e&&typeof e=="object"){let t=Number(e.kelvin);if(Number.isFinite(t)&&t>0)return[q(t)]}return[xt(St)]}function ke(i){if(!i)return[xt(St)];if(i.kind==="smart")return i.slot_swatch?ar(i.slot_swatch):[xt(St)];if(i.kind==="saved"){let e=Array.isArray(i.lamps)?i.lamps:[];return e.length?e.map(t=>{if(t.xy!=null){let n=nn(t.xy);if(n)return n}return t.mireds!=null?xt(t.mireds):xt(St)}):[xt(St)]}return ar(i)}function sn(i){return i?i.kind==="smart"?i.slot_swatch?.brightness?.length?[...i.slot_swatch.brightness]:[100]:i.kind==="saved"?i.lamps?.length?i.lamps.map(e=>e.brightness):[1]:i.brightness?.length?[...i.brightness]:[100]:[100]}function In(i){return i.kind==="palette"&&(i.xy_colors?.length??0)>=2}function Zo(i,e,t,n=!1,s=!1){if(i==="prism"&&!s)return Number(e)===2?[[255,148,204],[255,210,134],[132,232,204],[142,148,255]]:[[116,86,255],[255,78,176],[255,192,74],[52,220,214]];let r=n?Go:ts;return i==="opal"?[r(t,-36),t,r(t,48)]:[r(t,-18),t,r(t,24)]}function ns(i){let e=ke(i).map(ie).filter(n=>n!==null);if(e.length)return e[0];let t=ze(i);return t?q(t.kelvin):V}function Yo(i,e){if("color_temperature"in e&&e.color_temperature)return!0;let[,t]=le(i);return t<.15}var lr=[.2116,.0759];function Xo(i){if(i?.customized)return!0;let e=i.kind==="effect"?i:null;if(Number(e?.preset||1)===1){if(e?.color_temperature)return!0;let t=e?.xy_colors?.[0];if(Array.isArray(t)&&t.length===2)return Math.abs(t[0]-lr[0])>.002||Math.abs(t[1]-lr[1])>.002}return!1}function ur(i){let e=ns(i),t=Yo(e,i),n=t?e:Ee(e),s=i.kind==="effect"?i:null,r=s?.base||i?.key||"",o=Number(s?.preset)||1,l=i?.source==="custom"||r==="prism"&&Xo(i);return{chip:n,white:t,stops:Zo(r,o,n,t,l)}}function Jo(i,e){return e.length?[...e]:i?.state==="on"?[i]:[]}function On(i,e,t){if(i?.kind==="effect"){let{chip:o,stops:l}=ur(i);return{rgb:o,gradient:l}}if(i?.kind==="smart"||i?.kind==="palette"){let o=i.kind==="smart"?i.slot_key:null,l=typeof o=="string"&&o.startsWith("captured:"),c=ke(i).map(ie).filter(h=>h!==null),d=Qi(c,4,l?dr:qo);if(d.length>=2)return{rgb:d[0],gradient:d};if(!l&&c.length>=2&&d.length)return{rgb:d[0],gradient:[]}}else if(i?.kind==="saved"){let o=Qi(ke(i));if(o.length>=2)return{rgb:o[0],gradient:o}}let n=Jo(e,t),s=Qo(n),r=n.length>=2?Qi(n.map(Ve)):[];return{rgb:s,gradient:r}}var hr=i=>[0,1,2].map(e=>i.reduce((t,n)=>t+n[e],0)/i.length),kt=i=>`#${i.map(e=>Math.max(0,Math.min(255,Math.round(e))).toString(16).padStart(2,"0")).join("")}`,Kn=i=>[parseInt(i.slice(1,3),16),parseInt(i.slice(3,5),16),parseInt(i.slice(5,7),16)];function Qo(i){let e=i.map(Ve).filter(t=>Array.isArray(t));return Ee(e.length?hr(e):null)}var ea=i=>i.reduce((e,t,n)=>e+[.2126,.7152,.0722][n]*(t/255)**2.2,0),Be=i=>ea(i)<.18?"#fff":"rgba(0, 0, 0, 0.87)";function cr(i,e,t=100){let n=i.length-1;return i.map((s,r)=>`rgba(${s}, ${e(r/n).toFixed(2)}) ${Math.round(r/n*t)}%`).join(", ")}var ta=1.5,es=i=>{let e=i/255;return e>.04045?((e+.055)/1.055)**2.4:e/12.92},wt=i=>Math.round(255*Math.max(0,Math.min(1,i<=.0031308?12.92*i:1.055*i**(1/2.4)-.055)));function na([i,e,t]){let n=es(i),s=es(e),r=es(t),o=Math.cbrt(.4122214708*n+.5363325363*s+.0514459929*r),l=Math.cbrt(.2119034982*n+.6806995451*s+.1073969566*r),a=Math.cbrt(.0883024619*n+.2817188376*s+.6299787005*r);return[.2104542553*o+.793617785*l-.0040720468*a,1.9779984951*o-2.428592205*l+.4505937099*a,.0259040371*o+.7827717662*l-.808675766*a]}function ia([i,e,t]){let n=(i+.3963377774*e+.2158037573*t)**3,s=(i-.1055613458*e-.0638541728*t)**3,r=(i-.0894841775*e-1.291485548*t)**3;return[wt(4.0767416621*n-3.3077115913*s+.2309699292*r),wt(-1.2684380046*n+2.6097574011*s-.3413193965*r),wt(-.0041960863*n-.7034186147*s+1.707614701*r)]}function sa(i,e){let t=i.map(na),n=[0,1,2].map(o=>t.reduce((l,a)=>l+a[o],0)/t.length),s=t.length>1?ta:1,r=typeof e=="number"&&Number.isFinite(e)?.9+.1*Math.min(100,Math.max(0,e))/80:1;return t.map(([o,l,a])=>ia([o*r,n[1]+(l-n[1])*s,n[2]+(a-n[2])*s]))}var Et=i=>{if(!i)return null;let e=sn(i).filter(Number.isFinite);return e.length?e.reduce((t,n)=>t+n,0)/e.length:null};function Ce(i,{raw:e=!1,bri:t=null}={}){let n=Array.isArray(i)?i.map(ie).filter(l=>l!==null):[],s=e?n.length?n:[V]:i?.length?i.map(l=>Ee(ie(l))):[V],r=e?s:sa(s,t);s.splice(0,s.length,...r),s.length===1&&s.push(s[0]);let o=s.slice(Math.floor(s.length/2));return{"--tint":`linear-gradient(115deg, ${cr(s,l=>.32-.28*l,85)})`,"--wash":`linear-gradient(180deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.1)), linear-gradient(135deg, ${cr(s,l=>.94-.08*l,100)})`,"--c0":`rgb(${s.reduce((l,a)=>le(a)[1]>le(l)[1]?a:l)})`,"--swatch":`radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.55), transparent 60%),
+      conic-gradient(from 200deg, ${[...s,s[0]].map(l=>`rgb(${l})`).join(", ")})`,"--ink":Be(hr(o))}}function Te(i){return i.kind==="effect"?ur(i).stops:ke(i)}function ra(i){let e=Number(i),t=Math.min(Vo,Math.max(We,Number.isFinite(e)&&e>0?e:2700));if(t<jo){for(let o=0;o<tn.length-1;o++){let[l,a,c]=tn[o],[d,h,p]=tn[o+1];if(t>=l&&t<=d){let m=(t-l)/(d-l);return[a+(h-a)*m,c+(p-c)*m]}}return[tn[0][1],tn[0][2]]}let n=1e3/t,s=t<=4e3?-.2661239*n**3-.2343589*n**2+.8776956*n+.17991:-3.0258469*n**3+2.1070379*n**2+.2226347*n+.24039,r;return t<=2222?r=-1.1063814*s**3-1.3481102*s**2+2.18555832*s-.20219683:t<=4e3?r=-.9549476*s**3-1.37418593*s**2+2.09137015*s-.16748867:r=3.081758*s**3-5.8733867*s**2+3.75112997*s-.37001483,[s,r]}function nn(i){if(!Array.isArray(i)||i.length<2)return null;let e=Number(i[0]),t=Number(i[1]);if(!Number.isFinite(e)||!Number.isFinite(t))return null;let n=Math.max(t,1e-11),s=e/n,r=1,o=(1-e-t)/n,l=Math.max(0,3.2404542*s-1.5371385*r-.4985314*o),a=Math.max(0,-.969266*s+1.8760108*r+.041556*o),c=Math.max(0,.0556434*s-.2040259*r+1.0572252*o),d=Math.max(l,a,c);return d<=0?[0,0,0]:[wt(l/d),wt(a/d),wt(c/d)]}function q(i){return nn(ra(i))??[...V]}function Ve(i){let e=i?.attributes;if(!e)return null;let t=Number(e.color_temp_kelvin),n=Number.isFinite(t)&&t>0;if(e.color_mode==="color_temp"&&n)return q(t);if(e.color_mode==="xy"){let s=nn(e.xy_color);if(s)return s}return ie(e.rgb_color)||(n?q(t):null)||nn(e.xy_color)}function ze(i){let e=i&&"color_temperature"in i?i.color_temperature:void 0;if(!e||typeof e!="object")return null;let t=Number(e.kelvin);if(!Number.isFinite(t)||t<=0)return null;let n=i&&"brightness"in i?i.brightness:void 0,s=Array.isArray(n)&&Number.isFinite(Number(n[0]))?Number(n[0]):70,r=Number.isFinite(Number(e.brightness))?Number(e.brightness):s;return{kelvin:Math.min(ot,Math.max(We,Math.round(t))),brightness:Math.min(100,Math.max(1,Math.round(r)))}}var Fn=i=>i?{kelvin:i.kelvin,brightness:i.brightness}:null;var P="scenic_zha",is="custom:scenic-zha";var oa={natural_light:"mdi:sun-clock",golden_hours:"mdi:weather-sunset",natures_colours:"mdi:leaf"},aa={dimmed:"mdi:brightness-4",relax:"mdi:sofa",read:"mdi:book-open-variant",bright:"mdi:brightness-7",nightlight:"mdi:weather-night",concentrate:"mdi:lightbulb-on",energize:"mdi:lightning-bolt",rest:"mdi:candle",cool_bright:"mdi:white-balance-sunny",daylight_bright:"mdi:weather-sunny"},pe={candle:"mdi:candle",fire:"mdi:fire",glisten:"mdi:shimmer",sparkle:"mdi:creation",underwater:"mdi:waves",cosmos:"mdi:star-four-points",sunbeam:"mdi:weather-sunny",enchant:"mdi:auto-fix",prism:"mdi:diamond-stone",opal:"mdi:blur"},Un={smart:"mdi:sun-clock",standard:"mdi:lightbulb-outline",saved:"mdi:bookmark-outline",effect:"mdi:shimmer",palette:"mdi:palette"};function Ct(i){let{kind:e,key:t,base:n}=i;return e==="smart"?oa[t]??Un.smart:e==="standard"?aa[t]??Un.standard:e==="effect"?pe[n||t]??Un.effect:Un[e]??"mdi:palette"}function w(i,e={},...t){let n=Object.assign(document.createElement(i),e);return n.append(...t),n}function F(i){let e=document.createElement("ha-icon");return e.setAttribute("icon",i),e}function ct(i){let e=(l,a)=>typeof l=="number"&&Number.isFinite(l)?Math.min(1,Math.max(0,l)):a,t=e(i?.min_speed,0),n=e(i?.max_speed,1),s=n>t?n:1,r=n>t?t:0,o=Math.min(s,Math.max(r,e(i?.default_speed,.5)));return{min:r,max:s,def:o}}var oe=12;function on(i,e){let t=typeof i=="number"&&Number.isFinite(i)?i:e.def,n=Math.min(e.max,Math.max(e.min,t)),s=e.max-e.min;if(s<=0)return 1;let r=(n-e.min)/s*(oe-1);return Math.max(1,Math.min(oe,Math.ceil(r-.5)+1))}function an(i,e){let t=Number(i),n=on(e.def,e),s=Math.max(1,Math.min(oe,Math.round(Number.isFinite(t)?t:n)));if(s===n)return e.def;let r=e.min+(s-1)/(oe-1)*(e.max-e.min);return Math.round(r*1e4)/1e4}var la=["natural_light","cool_bright","read","concentrate","energize","relax","rest","nightlight"];function ca(i){let e=la.filter(n=>i.includes(n)),t=i.filter(n=>!e.includes(n));return{order:[...e,...t]}}function Wn(i,e){let t=e||ca(i),n=Array.isArray(t.order)?t.order:[],s=i.filter(o=>!n.includes(o));return{order:[...n.filter(o=>i.includes(o)),...s]}}function fr(i){return i<=3?1:2}function Vn(i){let e=Math.max(96,Math.min(132,(i-30)/3.35));return{cw:e,rh:Math.round(Math.max(116,Math.min(138,e*1.14)))}}var at=[.3730158,.4365079,.4841269,.5,.5396825,.563492,.6031746,.6269841,.7301587,.7539682,.8174603,.8809523],dt=at[7];function gr(i){let e=typeof i=="number"&&Number.isFinite(i)?i:dt,t=0,n=Math.abs(at[0]-e);for(let s=1;s<at.length;s++){let r=Math.abs(at[s]-e);r<n&&(n=r,t=s)}return t+1}function _r(i){let e=Number(i),t=Math.max(1,Math.min(12,Math.round(Number.isFinite(e)?e:8)));return at[t-1]}function br(i){if(!i)return[{rgb:[255,170,90],brightness:70}];let e=ke(i).map((r,o)=>({rgb:ie(r),i:o})).filter(r=>r.rgb!==null),t=sn(i),n="xy_colors"in i&&Array.isArray(i.xy_colors)?i.xy_colors:[],s=e.slice(0,9).map(({rgb:r,i:o})=>{let l={rgb:r,brightness:Math.min(100,Math.max(1,Math.round(Number(t[o])||70)))},a=n[o];if(Array.isArray(a)&&a.length===2){let[c,d]=a;typeof c=="number"&&typeof d=="number"&&Number.isFinite(c)&&Number.isFinite(d)&&(l.xy=[c,d])}return l});return s.length===0&&(s=[{rgb:[255,170,90],brightness:70}]),s}var jn=60;function ss(){return[{kind:"time",scene_key:"energize",hour:7,minute:0},{kind:"sunset",scene_key:"relax",offset_minutes:0}]}function $t(i){let e=i?.kind==="sunrise"||i?.kind==="sunset"?i.kind:"time",t=typeof i?.scene_key=="string"&&i.scene_key.trim()?i.scene_key.trim():"relax";if(e==="time"){let r=i&&"hour"in i?i.hour:void 0,o=i&&"minute"in i?i.minute:void 0,l=Math.max(0,Math.min(23,Math.trunc(Number(r)||0))),a=Math.max(0,Math.min(59,Math.trunc(Number(o)||0)));return{kind:"time",scene_key:t,hour:l,minute:a}}let n=i&&"offset_minutes"in i?i.offset_minutes:void 0,s=Math.max(-720,Math.min(720,Math.trunc(Number(n)||0)));return{kind:e,scene_key:t,offset_minutes:s}}function rn(i){return i.kind==="time"?i.hour*60+i.minute:(i.kind==="sunrise"?360:1080)+(i.offset_minutes||0)}function je(i){return i.sort((e,t)=>rn(e)-rn(t))}function yr(i){return i?.kind==="smart"&&Array.isArray(i.slots)&&i.slots.length>=2?je(i.slots.slice(0,24).map($t)):ss()}function ln(i,e){let t=Math.max(0,Math.min(23,Math.trunc(Number(i)||0))),n=Math.max(0,Math.min(59,Math.trunc(Number(e)||0)));return`${String(t).padStart(2,"0")}:${String(n).padStart(2,"0")}`}function rs(i){let e=/^(\d{1,2}):(\d{2})$/.exec(String(i||"").trim());if(!e)return null;let t=Number(e[1]),n=Number(e[2]);return!Number.isInteger(t)||!Number.isInteger(n)||t<0||t>23||n<0||n>59?null:{hour:t,minute:n}}function os(i){return i?.kind==="time"&&typeof i.hour=="number"&&Number.isInteger(i.hour)&&i.hour>=0&&i.hour<=23&&typeof i.minute=="number"&&Number.isInteger(i.minute)&&i.minute>=0&&i.minute<=59}function as(i){let e=(i||[]).filter(s=>os(s)).map(s=>s.hour*60+s.minute).sort((s,r)=>s-r);if(e.length<2)return null;let t=1/0;for(let s=1;s<e.length;s++){let r=e[s]-e[s-1];r<t&&(t=r)}let n=1440-e[e.length-1]+e[0];return n<t&&(t=n),t*60}var ls=()=>({rgb:[255,178,94],brightness:75}),vr=()=>[{rgb:[255,106,61],brightness:90},{rgb:[255,181,71],brightness:80},{rgb:[122,75,224],brightness:75}],Gn=i=>({rgb:[...i.rgb],brightness:i.brightness,...i.xy?{xy:[...i.xy]}:{}}),da=[["dynamic","Dynamic"],["effect","Effects"],["static","Static"],["smart","24hr"]],ua=Object.fromEntries(da),ha=i=>ua[i]??"Dynamic";function Tt(i){return i?.kind==="palette"&&i?.source==="custom"}function cs(i){return!!(i&&Tt(i)&&!In(i))}function lt(i){return i?.kind==="smart"?"smart":i?.kind==="effect"?"effect":i?.kind==="standard"||cs(i)?"static":"dynamic"}function ds(i){return!!(i&&(i.kind==="standard"||i.source==="builtin"))}function pa(i){let e="categories"in i?i.categories:void 0;return Array.isArray(e)?e.filter(t=>typeof t=="string"&&!!t.trim()).map(t=>t.trim()):[]}function ma(i,e=[]){if(i?.kind!=="effect"||i?.source==="custom"||!Array.isArray(e))return"";let t=i.base||i.key;return e.find(s=>Array.isArray(s?.effects)&&s.effects.includes(t))?.name||""}function us(i,e){let t=e instanceof Set?e:new Set(e||[]),n=Array.isArray(i)?i:[],s=new Map;for(let l of n)if(l?.kind==="effect"&&l.source!=="custom"){let a=l.base||l.key,c=s.get(a);c?c.push(l):s.set(a,[l])}let r=new Set,o=[];for(let l of n)if(!(!l||l.kind==="saved"))if(l.kind==="effect"&&l.source!=="custom"){let a=l.base||l.key;if(r.has(a)||(r.add(a),t.has(a)))continue;let c=[...s.get(a)||[l]].sort((h,p)=>(Number(h.preset)||1)-(Number(p.preset)||1)),d=c.find(h=>(Number(h.preset)||1)===1)||c[0];o.push({...d,presets:c})}else{if(t.has(l.key))continue;o.push(l)}return o}function hs(i,e,t=[],n=[]){let s=Array.isArray(e)?e:[];if(i==="dynamic"){let r=s.filter(a=>lt(a)==="dynamic"),o=(Array.isArray(t)?t:[]).filter(a=>r.some(c=>"categories"in c&&Array.isArray(c.categories)&&c.categories.includes(a))),l=r.some(a=>Tt(a));return[["all","All"],...o.map(a=>[a,a]),...l?[["__custom__","Custom"]]:[]]}if(i==="effect"){let r=s.filter(a=>lt(a)==="effect"),o=(Array.isArray(n)?n:[]).filter(a=>Array.isArray(a?.effects)&&r.some(c=>c.source!=="custom"&&a.effects.includes(c.base||c.key))),l=r.some(a=>a.source==="custom");return[["all","All"],...o.map(a=>[a.key,a.name]),...l?[["__custom__","Custom"]]:[]]}return[]}function xr(i,e,t){return!t||t==="all"?!0:e==="dynamic"?t==="__custom__"?Tt(i):!!(i&&"categories"in i&&i.categories?.includes(t)):!0}function fa(i,e){if(!i)return!1;let t=String(i).toLowerCase();return t.startsWith(e)||t.split(/[\s\-·]+/).some(n=>n.startsWith(e))}function Sr(i,e,t=[]){if(!i)return!1;if(!e)return!0;let n=String(e).toLowerCase(),s=pa(i),r=ma(i,t),o=i.kind==="effect"?i:null,l=Array.isArray(o?.presets)?o.presets.map(h=>h?.chip_name):[];if([i.name,i.key,...s,r,i.kind==="smart"?i.slot_label:void 0,o?.chip_name,o?.base,...l].some(h=>h&&String(h).toLowerCase().includes(n)))return!0;let c=lt(i),d=[ha(c)];return i.kind==="smart"?(d.push("smart","24hr","24hr scene","24-hour","24 hour"),i.source==="custom"&&d.push("custom","custom 24hr","custom smart")):i.kind==="standard"?d.push("standard","white"):i.kind==="effect"?(d.push("effect","effects","hue effect"),i.source==="custom"&&d.push("custom","custom effect")):Tt(i)?cs(i)?d.push("custom","static","custom static"):d.push("custom","custom dynamic","custom palette"):d.push("dynamic scene"),d.some(h=>fa(h,n))}function wr(i){return i<=4?1:2}var pr=["energize","read","rest","relax","concentrate","nightlight","cool_bright","bright","dimmed","daylight_bright"];function mr(i){let e=t=>{let n=pr.indexOf(t.key);return n<0?pr.length:n};return[...i].sort((t,n)=>e(t)-e(n))}function kr(i,e=[],{chip:t="all"}={}){let n=(Array.isArray(i)?i:[]).filter(a=>a&&a.kind!=="effect"&&a.kind!=="saved"),s=Array.isArray(e)?e:[],r=[],o=(a,c,d,h)=>{d.length&&r.push({key:a,title:c,scenes:d,carousel:h})};if(t==="smart")return o("smart","All-Day Scenes",n.filter(a=>a.kind==="smart"&&a.source!=="custom"),!1),o("custom_smart","Custom 24hr",n.filter(a=>a.kind==="smart"&&a.source==="custom"),!1),r;if(t==="static")return o("defaults","Defaults",mr(n.filter(a=>a.kind==="standard")),!1),o("custom_static","Custom static",n.filter(a=>cs(a)),!1),r;if(t==="dynamic"){let a=n.filter(c=>lt(c)==="dynamic");for(let c of s)o(c,c,a.filter(d=>"categories"in d&&Array.isArray(d.categories)&&d.categories.includes(c)),!0);return o("custom_dynamic","Custom",a.filter(c=>Tt(c)),!0),r}o("all_day","All-Day Scenes",n.filter(a=>a.kind==="smart"),!0),o("defaults","Defaults",mr(n.filter(a=>a.kind==="standard")),!0);let l=n.filter(a=>lt(a)==="dynamic");for(let a of s)a!=="All-Day Scenes"&&o(a,a,l.filter(c=>"categories"in c&&Array.isArray(c.categories)&&c.categories.includes(a)),!0);return o("custom","Custom",n.filter(a=>Tt(a)),!0),r}function Er(i,e=[]){let t=(Array.isArray(i)?i:[]).filter(a=>a?.kind==="effect"),n=Array.isArray(e)?e:[],s=new Set,r=[];for(let a of n){let c=t.filter(d=>d.source!=="custom"&&Array.isArray(a?.effects)&&a.effects.includes(d.base||d.key));for(let d of c)s.add(d.key);c.length&&r.push({key:a.key,title:a.name,scenes:c})}let o=t.filter(a=>a.source!=="custom"&&!s.has(a.key));o.length&&r.push({key:"__other__",title:"Effects",scenes:o});let l=t.filter(a=>a.source==="custom");return l.length&&r.push({key:"__custom__",title:"Custom",scenes:l}),r}function qn(i){let e=new Map,t=new Map,n=new Set;for(let s of i||[]){if(s?.kind!=="effect"||s.source==="custom")continue;let r=s.base||s.key,o=Number(s.preset)||1,l=`${r}:${o}`;if(!n.has(l)){n.add(l);let a=t.get(r);a?a.push(s):t.set(r,[s])}}for(let[s,r]of t)r.sort((o,l)=>(Number(o.preset)||1)-(Number(l.preset)||1)),e.set(s,r[0]);return{basesByKey:e,presetsByBase:t}}function Zn(i,e,t){let n=Array.isArray(i)?[...i]:[];return t?n:n.filter(s=>!!ze(s)||e==="candle"&&(Number(s.preset)||1)===1)}function Yn(i,e,{hasColor:t=!0,base:n=null}={}){if(!e)return!1;let s=ze(i);if(e.white)return!!(s&&e.kelvin!==void 0&&Math.abs(Math.round(s.kelvin)-e.kelvin)<=10);if(!e.xy&&!e.rgb){let o=n??e.base;return!s&&!t&&o==="candle"&&(Number(i.preset)||1)===1}let r=i?.xy_colors?.[0];return e.xy&&Array.isArray(r)&&r.length===2?Math.abs(r[0]-e.xy[0])<.002&&Math.abs(r[1]-e.xy[1])<.002:!1}function Xn(i){return i.white&&i.kelvin!==void 0?{kelvin:i.kelvin}:i.xy?{xy:[...i.xy]}:i.rgb?{rgb:[...i.rgb]}:{}}var Jn=["linear-gradient(135deg, #c9b6f0, #7a6bc4)","linear-gradient(135deg, #f3c4b2, #a86c6d)","linear-gradient(135deg, #f5e29f, #4c9da8)"];function Cr(i="span"){let e=w(i,{className:"trio"});for(let t of Jn){let n=w("span",{className:"disc"});n.style.background=t,e.append(n)}return e}function Tr(i,e){if(!i||i.kind!=="smart"||!Array.isArray(i.slots)||i.slots.length<2||!e)return[];let t=l=>(e instanceof Map?e.get(l):e[l])||null,n=l=>{let c=((l.kind==="time"?l.hour+l.minute/60:(l.kind==="sunrise"?6:18.5)+(l.offset_minutes||0)/60)%24+24)%24;return c<5?c+24:c},s=i.slots.map((l,a)=>({slot:$t(l),idx:a})).sort((l,a)=>n(l.slot)-n(a.slot)||l.idx-a.idx).map(l=>l.slot),r=s.length<=4?s:[0,1,2,3].map(l=>s[Math.round(l*(s.length-1)/3)]),o=[];for(let l of r){let a=t(l.scene_key);if(!a)continue;let c=Te(a),d=Array.isArray(c)?c.map(ie).filter(h=>h!==null):[];d.length&&o.push({colours:d,bri:Et(a)})}return o.length>=2?o:[]}function ga(i){return(typeof i=="string"?i:i?.language||i?.locale?.language||"").trim().toLowerCase().split(/[-_]/)[0]==="nl"?"nl":"en"}var _a={common_cancel:"Cancel",common_save:"Save",common_delete:"Delete",common_remove:"Remove",common_reset:"Reset",common_discard:"Discard",common_close:"Close",common_back:"Back",common_search:"Search",common_edit:"Edit",common_done:"Done",common_add:"Add",common_run:"Run",common_default:"Default",common_custom:"Custom",common_all:"All",state_off:"Off",state_on:"On",state_unavailable:"Unavailable",state_not_responding:"Not responding",state_offline:"Offline",state_all_off:"All off",state_all_lights_off:"All lights off",state_n_of_total_on:"{n} of {total} on",state_n_offline:"{n} offline",state_light_offline:"{n} light offline",state_lights_offline:"{n} lights offline",state_toggle_name:"Toggle {name}",state_open_name:"Open {name}",state_brightness_of_name:"Brightness of {name}",app_rooms:"Rooms",app_edit_order:"Edit order",app_done_editing_order:"Done editing order",app_starting:"Scenic-ZHA is starting…",app_not_set_up:"Scenic-ZHA isn't set up.",app_open_integration:"Open Scenic-ZHA integration",app_no_rooms:"No rooms yet. Create a ZHA group or configure Scenic-ZHA to add rooms.",app_configure_zha_groups:"Configure ZHA groups",app_room_not_found:"Scenic-ZHA room not found.",app_card_editor_room:"Room",app_card_editor_light:"Light",app_card_choose_error:"Choose a Scenic-ZHA room or light entity",room_scenes:"Scenes",room_lights:"Lights",room_accessories:"Accessories",room_automations:"Automations",room_manage:"Manage room",room_manage_done:"Done managing room",room_drag_to_reorder:"Drag to reorder",room_scene_gallery:"Scene gallery",room_create_or_add_scene:"Create or add scene",room_switch_buttons:"Buttons",room_switch_toggles:"Toggles",room_switch_steps_through:"Steps through",room_switch_last_state:"Last state",room_switch_empty:"Empty",room_switch_off_target:"{name} · Off {off}",room_switch_state_sync:"State sync",room_switch_immediately:"Immediately",room_switch_seconds:"{n} s",room_switch_polls_after:"Polls after {delay}",room_switch_polls_immediately:"Polls immediately",room_switch_bound_lights:"Bound lights",room_switch_edit_sync:"Edit state sync in Home Assistant",scene_play:"Play",scene_pause:"Pause",scene_title_unavailable:"{name} (unavailable)",scene_title_current:"{name} (current)",scene_change_name:"Change {name}",scene_delete_name:"Delete {name}",scene_remove_name:"Remove {name}",scene_delete_confirm:"Delete {name}?",scene_remove_from_room_confirm:"Remove {name} from {room}?",picker_tab_color:"Colour",picker_tab_temp:"Temp",picker_tab_effects:"Effects",picker_tab_scenes:"Scenes",picker_colour_wheel:"Colour wheel",picker_colour_temp:"Colour temperature",picker_hue_sat_valuetext:"Hue {hue}°, saturation {sat}%",picker_speed:"Speed",picker_effect_speed:"Effect speed",picker_stop_effect:"Stop effect",picker_own_scenes:"Own Scenes",picker_entity_settings:"Entity settings",picker_not_responding_msg:"Light isn't responding to commands",picker_offline_msg:"Light is offline or unavailable",picker_still_not_responding:"{name} is still not responding",picker_checking:"Checking…",picker_retry:"Retry",effect_candle:"Candle",effect_fire:"Fireplace",effect_glisten:"Glisten",effect_sparkle:"Sparkle",effect_underwater:"Underwater",effect_cosmos:"Cosmos",effect_sunbeam:"Sunbeam",effect_enchant:"Enchant",effect_prism:"Prism",effect_opal:"Opal",kelvin_1000:"Ember",kelvin_1500:"Candle",kelvin_2000:"Warm",kelvin_2700:"Soft",kelvin_3500:"Neutral",kelvin_4500:"Bright",kelvin_6500:"Daylight",kelvin_12000:"Sky",kelvin_20000:"Ice",swatch_red:"Red",swatch_coral:"Coral",swatch_amber:"Amber",swatch_mint:"Mint",swatch_cyan:"Cyan",swatch_azure:"Azure",swatch_violet:"Violet",swatch_magenta:"Magenta",add_scene_title:"Add a scene",add_scene_subtitle:"Pick or create a scene for {room}.",add_scene_gallery:"Scene gallery",add_scene_effects:"Effects",add_scene_effects_sub:"Animations built into Hue bulbs.",add_scene_search_placeholder:"Search scenes, categories…",add_scene_chip_all:"All",add_scene_chip_24hr:"24hr",add_scene_chip_static:"Static",add_scene_chip_dynamic:"Dynamic",add_scene_badge_24h:"24H",add_scene_new_dynamic:"New dynamic",add_scene_new_static:"New static",add_scene_new_effect:"New effect",add_scene_new_24hr:"New 24hr",add_scene_save_current:"Save current lights",add_scene_no_matching_scenes:"No matching scenes",add_scene_no_matching_effects:"No matching effects",add_scene_all_effects_in_room:"All available effects are already in this room",lib_all_day_scenes:"All-Day Scenes",lib_custom_24hr:"Custom 24hr",lib_defaults:"Defaults",lib_custom_static:"Custom static",editor_new_dynamic:"New dynamic",editor_new_static:"New static",editor_new_smart:"New 24hr",editor_new_effect:"New effect",editor_new_saved:"Save current lights",editor_add_name:"Add {name}",editor_change_name:"Change {name}",editor_applies_to:"Applies to",editor_this_room:"This room",editor_all_rooms:"All rooms",editor_reset_to_builtin:"Reset to built-in",editor_name:"Name",editor_builtin_name_hint:"Built-in scenes keep their standard name across all rooms",editor_lights:"Lights",editor_white:"White",editor_white_temp:"White temperature",editor_brightness:"Brightness",editor_brightness_of_colour:"Brightness of colour {n}",editor_colour:"Colour",editor_colours:"Colours",editor_colour_n:"Colour {n}",editor_remove_selected_stop:"Remove selected stop",editor_remove_selected_colour_stop:"Remove selected colour stop",editor_add_colour_stop:"Add colour stop",editor_speed:"Speed",editor_effect:"Effect",editor_presets:"Presets",editor_transition:"Transition",editor_transition_duration:"Transition duration",editor_instant:"Instant",editor_sec:"{n} s",editor_min:"{n} min",editor_min_unit:"min",editor_times:"Times",editor_clock:"Clock",editor_sunrise:"Sunrise",editor_sunset:"Sunset",editor_time:"Time",editor_offset_minutes:"Offset in minutes",editor_remove_time:"Remove time",editor_add_time:"Add time",editor_update_current_lights:"Update to current lights",editor_discard_confirm:"Discard unsaved changes?",editor_delete_confirm:"Delete {name}?",editor_delete_all_rooms_confirm:"Delete {name} from all rooms?",editor_reset_all_rooms_confirm:"Reset {name} to the built-in default for all rooms?",editor_reset_to_global_confirm:"Reset {name} in this room to the All rooms setting?",editor_reset_room_confirm:"Reset {name} in this room to the built-in default?",routine_never:"Never",routine_just_now:"Just now",routine_mins_ago:"{n}m ago",routine_last_ran:"Last ran",routine_missing:"Missing",routine_running:"Running",routine_running_summary:"Running · {summary}",routine_script:"Script",routine_sunrise:"Sunrise",routine_sunset:"Sunset",routine_dur_hm:"{h}h {m}m",routine_dur_h:"{h}h",routine_dur_m:"{m}m",routine_every_day:"Every day",routine_weekdays:"Weekdays",routine_weekends:"Weekends",routine_no_days:"No days",routine_workdays:"Workdays",routine_days_off:"Days off",routine_nightlight:"Nightlight",routine_turn_off_target:"Turn off {target}",routine_turn_off_lights:"Turn off lights",routine_after_sun:"After {sun}",routine_solar_every_day:"{solar} · Every day",routine_nightlight_mins:"{label} · {mins} min",routine_day_mon:"Mon",routine_day_tue:"Tue",routine_day_wed:"Wed",routine_day_thu:"Thu",routine_day_fri:"Fri",routine_day_sat:"Sat",routine_day_sun:"Sun",routine_month_jan:"Jan",routine_month_feb:"Feb",routine_month_mar:"Mar",routine_month_apr:"Apr",routine_month_may:"May",routine_month_jun:"Jun",routine_month_jul:"Jul",routine_month_aug:"Aug",routine_month_sep:"Sep",routine_month_oct:"Oct",routine_month_nov:"Nov",routine_month_dec:"Dec",routine_run_name:"Run {name}",routine_toggle_name:"Toggle {name}",routine_open_name:"Open {name}",routine_edit_ha:"Edit in Home Assistant",ui_scroll_left:"Scroll left",ui_scroll_right:"Scroll right",ui_scroll_label_left:"Scroll {label} left",ui_scroll_label_right:"Scroll {label} right",ui_hold_drag_move:"Hold and drag to move",err_could_not_save:"Couldn't save that: {error}",err_name_taken:"A scene with that name already exists",err_too_many:"Scene limit reached. Delete one first.",err_scene_in_use:"This scene is in use",err_unknown_scene:"One of those scenes is no longer available",err_unauthorized:"You can't edit these scenes",err_not_found:"Room or scene not found",err_not_loaded:"Scenic-ZHA isn't loaded right now"},ba={common_cancel:"Annuleren",common_save:"Opslaan",common_delete:"Verwijderen",common_remove:"Verwijderen",common_reset:"Herstellen",common_discard:"Verwerpen",common_close:"Sluiten",common_back:"Terug",common_search:"Zoeken",common_edit:"Bewerken",common_done:"Klaar",common_add:"Toevoegen",common_run:"Uitvoeren",common_default:"Standaard",common_custom:"Aangepast",common_all:"Alle",state_off:"Uit",state_on:"Aan",state_unavailable:"Niet beschikbaar",state_not_responding:"Reageert niet",state_offline:"Offline",state_all_off:"Alles uit",state_all_lights_off:"Alle lampen uit",state_n_of_total_on:"{n} van {total} aan",state_n_offline:"{n} offline",state_light_offline:"{n} lamp offline",state_lights_offline:"{n} lampen offline",state_toggle_name:"{name} schakelen",state_open_name:"{name} openen",state_brightness_of_name:"Helderheid van {name}",app_rooms:"Kamers",app_edit_order:"Volgorde bewerken",app_done_editing_order:"Klaar met volgorde bewerken",app_starting:"Scenic-ZHA wordt gestart…",app_not_set_up:"Scenic-ZHA is niet ingesteld.",app_open_integration:"Scenic-ZHA-integratie openen",app_no_rooms:"Nog geen kamers. Maak een ZHA-groep aan of configureer Scenic-ZHA om kamers toe te voegen.",app_configure_zha_groups:"ZHA-groepen configureren",app_room_not_found:"Scenic-ZHA-kamer niet gevonden.",app_card_editor_room:"Kamer",app_card_editor_light:"Lamp",app_card_choose_error:"Kies een Scenic-ZHA-kamer of -lampentiteit",room_scenes:"Scènes",room_lights:"Lampen",room_accessories:"Accessoires",room_automations:"Automatiseringen",room_manage:"Kamer beheren",room_manage_done:"Kamer beheren gereed",room_drag_to_reorder:"Slepen om te herschikken",room_scene_gallery:"Scènegalerij",room_create_or_add_scene:"Scène maken of toevoegen",room_switch_buttons:"Knoppen",room_switch_toggles:"Schakelaars",room_switch_steps_through:"Doorloopt",room_switch_last_state:"Laatste status",room_switch_empty:"Leeg",room_switch_off_target:"{name} · Uit {off}",room_switch_state_sync:"Statussynchronisatie",room_switch_immediately:"Direct",room_switch_seconds:"{n} s",room_switch_polls_after:"Pollt na {delay}",room_switch_polls_immediately:"Pollt direct",room_switch_bound_lights:"Gekoppelde lampen",room_switch_edit_sync:"Statussynchronisatie bewerken in Home Assistant",scene_play:"Afspelen",scene_pause:"Pauzeren",scene_title_unavailable:"{name} (niet beschikbaar)",scene_title_current:"{name} (huidig)",scene_change_name:"{name} aanpassen",scene_delete_name:"{name} verwijderen",scene_remove_name:"{name} verwijderen",scene_delete_confirm:"{name} verwijderen?",scene_remove_from_room_confirm:"{name} verwijderen uit {room}?",picker_tab_color:"Kleur",picker_tab_temp:"Temp",picker_tab_effects:"Effecten",picker_tab_scenes:"Scènes",picker_colour_wheel:"Kleurwiel",picker_colour_temp:"Kleurtemperatuur",picker_hue_sat_valuetext:"Tint {hue}°, verzadiging {sat}%",picker_speed:"Snelheid",picker_effect_speed:"Effectsnelheid",picker_stop_effect:"Stop effect",picker_own_scenes:"Eigen scènes",picker_entity_settings:"Entiteitsinstellingen",picker_not_responding_msg:"Lamp reageert niet op opdrachten",picker_offline_msg:"Lamp is offline of niet beschikbaar",picker_still_not_responding:"{name} reageert nog steeds niet",picker_checking:"Controleren…",picker_retry:"Opnieuw proberen",effect_candle:"Kaars",effect_fire:"Haardvuur",effect_glisten:"Glinstering",effect_sparkle:"Sprankeling",effect_underwater:"Onderwater",effect_cosmos:"Kosmos",effect_sunbeam:"Zonnestraal",effect_enchant:"Betovering",effect_prism:"Prisma",effect_opal:"Opaal",kelvin_1000:"Gloed",kelvin_1500:"Kaars",kelvin_2000:"Warm",kelvin_2700:"Zacht",kelvin_3500:"Neutraal",kelvin_4500:"Helder",kelvin_6500:"Daglicht",kelvin_12000:"Hemel",kelvin_20000:"IJs",swatch_red:"Rood",swatch_coral:"Koraal",swatch_amber:"Amber",swatch_mint:"Mint",swatch_cyan:"Cyaan",swatch_azure:"Azuur",swatch_violet:"Violet",swatch_magenta:"Magenta",add_scene_title:"Scène toevoegen",add_scene_subtitle:"Kies of maak een scène voor {room}.",add_scene_gallery:"Scènegalerij",add_scene_effects:"Effecten",add_scene_effects_sub:"Animaties ingebouwd in Hue-lampen.",add_scene_search_placeholder:"Zoek scènes, categorieën…",add_scene_chip_all:"Alle",add_scene_chip_24hr:"24-uurs",add_scene_chip_static:"Statisch",add_scene_chip_dynamic:"Dynamisch",add_scene_badge_24h:"24U",add_scene_new_dynamic:"Nieuwe dynamische",add_scene_new_static:"Nieuwe statische",add_scene_new_effect:"Nieuw effect",add_scene_new_24hr:"Nieuwe 24-uurs",add_scene_save_current:"Huidige lampen opslaan",add_scene_no_matching_scenes:"Geen overeenkomende scènes",add_scene_no_matching_effects:"Geen overeenkomende effecten",add_scene_all_effects_in_room:"Alle beschikbare effecten staan al in deze kamer",lib_all_day_scenes:"Hele-dag-scènes",lib_custom_24hr:"Aangepaste 24-uurs",lib_defaults:"Standaard",lib_custom_static:"Aangepaste statische",editor_new_dynamic:"Nieuwe dynamische",editor_new_static:"Nieuwe statische",editor_new_smart:"Nieuwe 24-uurs",editor_new_effect:"Nieuw effect",editor_new_saved:"Huidige lampen opslaan",editor_add_name:"{name} toevoegen",editor_change_name:"{name} aanpassen",editor_applies_to:"Geldt voor",editor_this_room:"Deze kamer",editor_all_rooms:"Alle kamers",editor_reset_to_builtin:"Herstellen naar standaard",editor_name:"Naam",editor_builtin_name_hint:"Ingebouwde scènes behouden hun standaardnaam in alle kamers",editor_lights:"Lampen",editor_white:"Wit",editor_white_temp:"Wittemperatuur",editor_brightness:"Helderheid",editor_brightness_of_colour:"Helderheid van kleur {n}",editor_colour:"Kleur",editor_colours:"Kleuren",editor_colour_n:"Kleur {n}",editor_remove_selected_stop:"Geselecteerde kleur verwijderen",editor_remove_selected_colour_stop:"Geselecteerde kleurstop verwijderen",editor_add_colour_stop:"Kleurstop toevoegen",editor_speed:"Snelheid",editor_effect:"Effect",editor_presets:"Voorinstellingen",editor_transition:"Overgang",editor_transition_duration:"Overgangsduur",editor_instant:"Direct",editor_sec:"{n} s",editor_min:"{n} min",editor_min_unit:"min",editor_times:"Tijden",editor_clock:"Klok",editor_sunrise:"Zonsopgang",editor_sunset:"Zonsondergang",editor_time:"Tijd",editor_offset_minutes:"Afwijking in minuten",editor_remove_time:"Tijd verwijderen",editor_add_time:"Tijd toevoegen",editor_update_current_lights:"Bijwerken naar huidige lampen",editor_discard_confirm:"Niet-opgeslagen wijzigingen verwerpen?",editor_delete_confirm:"{name} verwijderen?",editor_delete_all_rooms_confirm:"{name} uit alle kamers verwijderen?",editor_reset_all_rooms_confirm:"{name} herstellen naar de standaardwaarde voor alle kamers?",editor_reset_to_global_confirm:"{name} in deze kamer herstellen naar de instelling voor alle kamers?",editor_reset_room_confirm:"{name} in deze kamer herstellen naar de standaardwaarde?",routine_never:"Nooit",routine_just_now:"Zojuist",routine_mins_ago:"{n}m geleden",routine_last_ran:"Laatst uitgevoerd",routine_missing:"Ontbreekt",routine_running:"Actief",routine_running_summary:"Actief · {summary}",routine_script:"Script",routine_sunrise:"Zonsopgang",routine_sunset:"Zonsondergang",routine_dur_hm:"{h}u {m}m",routine_dur_h:"{h}u",routine_dur_m:"{m}m",routine_every_day:"Elke dag",routine_weekdays:"Werkdagen",routine_weekends:"Weekenden",routine_no_days:"Geen dagen",routine_workdays:"Werkdagen",routine_days_off:"Vrije dagen",routine_nightlight:"Nachtlamp",routine_turn_off_target:"{target} uitschakelen",routine_turn_off_lights:"Lampen uitschakelen",routine_after_sun:"Na {sun}",routine_solar_every_day:"{solar} · Elke dag",routine_nightlight_mins:"{label} · {mins} min",routine_day_mon:"Ma",routine_day_tue:"Di",routine_day_wed:"Wo",routine_day_thu:"Do",routine_day_fri:"Vr",routine_day_sat:"Za",routine_day_sun:"Zo",routine_month_jan:"jan",routine_month_feb:"feb",routine_month_mar:"mrt",routine_month_apr:"apr",routine_month_may:"mei",routine_month_jun:"jun",routine_month_jul:"jul",routine_month_aug:"aug",routine_month_sep:"sep",routine_month_oct:"okt",routine_month_nov:"nov",routine_month_dec:"dec",routine_run_name:"{name} uitvoeren",routine_toggle_name:"{name} schakelen",routine_open_name:"{name} openen",routine_edit_ha:"Bewerken in Home Assistant",ui_scroll_left:"Naar links scrollen",ui_scroll_right:"Naar rechts scrollen",ui_scroll_label_left:"{label} naar links scrollen",ui_scroll_label_right:"{label} naar rechts scrollen",ui_hold_drag_move:"Vasthouden en slepen om te verplaatsen",err_could_not_save:"Kon dat niet opslaan: {error}",err_name_taken:"Er bestaat al een scène met die naam",err_too_many:"Scènelimiet bereikt. Verwijder er eerst een.",err_scene_in_use:"Deze scène is in gebruik",err_unknown_scene:"Een van die scènes is niet meer beschikbaar",err_unauthorized:"Je kunt deze scènes niet bewerken",err_not_found:"Kamer of scène niet gevonden",err_not_loaded:"Scenic-ZHA is momenteel niet geladen"},$r={en:_a,nl:ba};function u(i,e,t){let n=ga(e),s=$r[n][i]??$r.en[i];return t?s.replace(/\{(\w+)\}/g,(r,o)=>Object.prototype.hasOwnProperty.call(t,o)?String(t[o]):r):s}function $e(i){let e=i?.image;return typeof e=="string"&&e.startsWith("/")&&!/^\/[\/\\]/.test(e)&&!/[\x00-\x1f\x7f\\]/.test(e)?e:null}var ya=200,Ge=new Map,J=new Set;function Rt(i){if(!(typeof Image!="function"||!i))for(let e of i){let t=$e(e);if(!t||Ge.has(t))continue;if(Ge.size>=ya){let r=Ge.keys().next().value;r!==void 0&&(Ge.delete(r),J.delete(r))}let n=new Image;n.decoding="async",Ge.set(t,n);let s=()=>{Ge.get(t)===n&&J.add(t)};n.addEventListener?.("load",s,{once:!0}),n.addEventListener?.("error",()=>{Ge.get(t)===n&&Ge.delete(t)},{once:!0}),n.src=t,n.complete&&n.naturalWidth>0&&J.add(t),n.decode?.()?.then(s,()=>{})}}/**
+ * @license
+ * Copyright 2017 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var ce={ATTRIBUTE:1,CHILD:2,PROPERTY:3,BOOLEAN_ATTRIBUTE:4,EVENT:5,ELEMENT:6},ye=i=>(...e)=>({_$litDirective$:i,values:e}),me=class{constructor(e){}get _$AU(){return this._$AM._$AU}_$AT(e,t,n){this._$Ct=e,this._$AM=t,this._$Ci=n}_$AS(e,t){return this.update(e,t)}update(e,t){return this.render(...t)}};/**
+ * @license
+ * Copyright 2020 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var{I:va}=rr,Rr=i=>i;var Qn=i=>i.strings===void 0,Ar=()=>document.createComment(""),At=(i,e,t)=>{let n=i._$AA.parentNode,s=e===void 0?i._$AB:e._$AA;if(t===void 0){let r=n.insertBefore(Ar(),s),o=n.insertBefore(Ar(),s);t=new va(r,o,i,i.options)}else{let r=t._$AB.nextSibling,o=t._$AM,l=o!==i;if(l){let a;t._$AQ?.(i),t._$AM=i,t._$AP!==void 0&&(a=i._$AU)!==o._$AU&&t._$AP(a)}if(r!==s||l){let a=t._$AA;for(;a!==r;){let c=Rr(a).nextSibling;Rr(n).insertBefore(a,s),a=c}}}return t},qe=(i,e,t=i)=>(i._$AI(e,t),i),xa={},Mt=(i,e=xa)=>i._$AH=e,Mr=i=>i._$AH,ei=i=>{i._$AR(),i._$AA.remove()};/**
+ * @license
+ * Copyright 2020 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var U=ye(class extends me{constructor(i){if(super(i),i.type!==ce.PROPERTY&&i.type!==ce.ATTRIBUTE&&i.type!==ce.BOOLEAN_ATTRIBUTE)throw Error("The `live` directive is not allowed on child or event bindings");if(!Qn(i))throw Error("`live` bindings can only contain a single expression")}render(i){return i}update(i,[e]){if(e===X||e===x)return e;let t=i.element,n=i.name;if(i.type===ce.PROPERTY){if(e===t[n])return X}else if(i.type===ce.BOOLEAN_ATTRIBUTE){if(!!e===t.hasAttribute(n))return X}else if(i.type===ce.ATTRIBUTE&&t.getAttribute(n)===e+"")return X;return Mt(i),e}});/**
+ * @license
+ * Copyright 2017 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var Lr=(i,e,t)=>{let n=new Map;for(let s=e;s<=t;s++)n.set(i[s],s);return n},De=ye(class extends me{constructor(i){if(super(i),i.type!==ce.CHILD)throw Error("repeat() can only be used in text expressions")}dt(i,e,t){let n;t===void 0?t=e:e!==void 0&&(n=e);let s=[],r=[],o=0;for(let l of i)s[o]=n?n(l,o):o,r[o]=t(l,o),o++;return{values:r,keys:s}}render(i,e,t){return this.dt(i,e,t).values}update(i,[e,t,n]){let s=Mr(i),{values:r,keys:o}=this.dt(e,t,n);if(!Array.isArray(s))return this.ut=o,r;let l=this.ut??=[],a=[],c,d,h=0,p=s.length-1,m=0,f=r.length-1;for(;h<=p&&m<=f;)if(s[h]===null)h++;else if(s[p]===null)p--;else if(l[h]===o[m])a[m]=qe(s[h],r[m]),h++,m++;else if(l[p]===o[f])a[f]=qe(s[p],r[f]),p--,f--;else if(l[h]===o[f])a[f]=qe(s[h],r[f]),At(i,a[f+1],s[h]),h++,f--;else if(l[p]===o[m])a[m]=qe(s[p],r[m]),At(i,s[h],s[p]),p--,m++;else if(c===void 0&&(c=Lr(o,m,f),d=Lr(l,h,p)),c.has(l[h]))if(c.has(l[p])){let _=d.get(o[m]),b=_!==void 0?s[_]:null;if(b===null){let g=At(i,s[h]);qe(g,r[m]),a[m]=g}else a[m]=qe(b,r[m]),At(i,s[h],b),s[_]=null;m++}else ei(s[p]),p--;else ei(s[h]),h++;for(;m<=f;){let _=At(i,a[f+1]);qe(_,r[m]),a[m++]=_}for(;h<=p;){let _=s[h++];_!==null&&ei(_)}return this.ut=o,Mt(i,a),X}});/**
+ * @license
+ * Copyright 2018 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var Pr="important",Sa=" !"+Pr,j=ye(class extends me{constructor(i){if(super(i),i.type!==ce.ATTRIBUTE||i.name!=="style"||i.strings?.length>2)throw Error("The `styleMap` directive must be used in the `style` attribute and must be the only part in the attribute.")}render(i){return Object.keys(i).reduce((e,t)=>{let n=i[t];return n==null?e:e+`${t=t.includes("-")?t:t.replace(/(?:^(webkit|moz|ms|o)|)(?=[A-Z])/g,"-$&").toLowerCase()}:${n};`},"")}update(i,[e]){let{style:t}=i.element;if(this.ft===void 0)return this.ft=new Set(Object.keys(e)),this.render(e);for(let n of this.ft)e[n]==null&&(this.ft.delete(n),n.includes("-")?t.removeProperty(n):t[n]=null);for(let n in e){let s=e[n];if(s!=null){this.ft.add(n);let r=typeof s=="string"&&s.endsWith(Sa);n.includes("-")||r?t.setProperty(n,r?s.slice(0,-11):s,r?Pr:""):t[n]=s}}return X}});var ut=new Set,cn=new Set,fe=new Map,Ne=new Map,S={data:null,cards:new Set,listeners:new Set,connection:null,onReady:null,unsub:null,generation:0,retry:null,onWake:null},Ze=new Set,Re=new Set,Ie=new Set;var wa=new Set(["unauthorized","invalid","invalid_format","not_found","not_loaded","scene_in_use","unknown_scene","name_taken","too_many","service_validation_error"]);function Q(i){return!i||i.state==="unavailable"||i.state==="unknown"}function dn(i,e){if(!i)return!1;if(Q(e))return fe.has(i)&&fe.get(i)!==e&&fe.delete(i),!1;if(fe.has(i)){if(fe.get(i)===e)return!0;fe.delete(i)}let t=S.data?.unresponsive_lamps;return Array.isArray(t)&&t.includes(i)}function Ae(i,e){return Q(e)||dn(i,e)}var Hr=/failed to (?:deliver|send|issue cluster command)|device did not respond|no[_\s-]?ack|no[_\s-]?route|delivery[_\s-]?fail|request failed after|not responding|unreachable|timed?\s*out|could not (?:start the scene|set light\.|send)|kon niet worden gestart|device has left/i;function ge(i){if(!i)return!1;if(typeof i=="string")return!!(i&&Hr.test(i));let e=i,t=typeof e.code=="string"?e.code:"";if(t&&wa.has(t))return!1;if(e.translation_key==="send_failed"||t==="timeout")return!0;let n=typeof e.message=="string"?e.message:"";return!!(n&&Hr.test(n))}function Br(i,e){if(!fe.size)return;let t=new Set(Array.isArray(i?.unresponsive_lamps)?i.unresponsive_lamps:[]),n=new Set(Array.isArray(e?.unresponsive_lamps)?e.unresponsive_lamps:[]);for(let s of[...fe.keys()])(n.has(s)||t.has(s)&&!n.has(s))&&fe.delete(s)}function zr(){for(let i of ut)i.refreshShared();for(let i of cn)i.refreshShared();for(let i of Ie)i._sync()}function de(i,e,{report:t=!0}={}){if(!e)return;let n=i?.states?.[e];if(Q(n)||!n)return;let s=S.data?.unresponsive_lamps;Array.isArray(s)&&s.includes(e)||fe.set(e,n),zr(),t&&e.startsWith("light.")&&typeof i?.callWS=="function"&&Promise.resolve(i.callWS({type:`${P}/report_lamp_unresponsive`,entity_id:e})).catch(()=>{})}function Dr(i){i&&fe.delete(i)&&zr()}var un=null,I=null,Nr=0,ti=!1,ps=!1;function Oe(i,e=!1,{preload:t=!0}={}){if(i&&(ni=i),t&&(ps=!0),e||!un){let n=++Nr;ti=!1;let s=S.data?.config_revision??null,r=i.callWS({type:`${P}/config`}).then(o=>{if(n!==Nr)return I||o;let l=!!I;return I=o,ps&&(ti=!0,Rt((o?.zones||[]).flatMap(a=>a.scenes||[]))),Lt=Or(i,o),s!=null&&Me==null&&(Me=s),l&&pt(),o}).catch(o=>{throw un===r&&(un=null),o});un=r}else ps&&I&&!ti&&(ti=!0,Rt((I?.zones||[]).flatMap(n=>n.scenes||[])));return un}var Lt=null,hn=null,ni=null,Me=null,Or=(i,e)=>JSON.stringify((e?.zones??[]).map(t=>[i?.states?.[t.light_entity_id]?.attributes?.friendly_name??null,(t.area_id?i?.areas?.[t.area_id]?.name:null)??null,...(t.lamps??[]).map(n=>i?.states?.[n.entity_id]?.attributes?.friendly_name??null),...(t.plugs??[]).map(n=>i?.states?.[n.entity_id]?.attributes?.friendly_name??null)]));function _s(i=ni){ni=i;let e=I;if(!i||!e)return;let t=S.data&&Object.keys(S.data.zone_scenes||{}).sort().join(),n=!!(t&&t!==e.zones.map(d=>String(d.zone_id)).sort().join()&&t!==hn),s=S.data?.config_revision??null;s!=null&&Me==null&&(Me=s);let r=s!=null&&Me!=null&&s!==Me,o=Or(i,e);if(!n&&!r&&o===Lt)return;let l=hn,a=Me,c=Lt;n&&t&&(hn=t),r&&(Me=s),Lt=o,Oe(i,!0).catch(()=>{n&&hn===t&&(hn=l),r&&Me===s&&(Me=a),Lt===o&&(Lt=c)})}function Pt(i){let e=new Map;for(let t of i||[])!t.umbrella&&t.area_id&&e.set(t.area_id,(e.get(t.area_id)||0)+1);return e}function ht(i,e){return!i.umbrella&&i.area_id&&e.get(i.area_id)===1&&i.area_name?{name:i.area_name,icon:i.area_icon||i.icon||"mdi:lightbulb-group"}:{name:i.name,icon:i.icon||(i.umbrella?"mdi:home":"mdi:lightbulb-group")}}function Kr(i,e){let t=new Set,n=[];for(let s of[...i??[],...e??[]])!s?.entity_id||t.has(s.entity_id)||(t.add(s.entity_id),n.push(s));return n}function si(i,e,t=I?.zones){let n=Array.isArray(i.lamps)?i.lamps:[],s=n.map(l=>l.entity_id).filter(Boolean),r=s.length>1||i.is_group&&s.length===1&&s[0]!==i.light_entity_id,o=[];if(!i.is_group)o=[...new Set((i.plugs||[]).map(l=>l.entity_id).filter(Boolean))];else if(i.umbrella&&t?.length){let l=new Set(s),a=new Set;for(let c of t)if(!(c.is_group||!c.plugs?.length||!(c.light_entity_id&&l.has(c.light_entity_id)||Array.isArray(c.lamps)&&c.lamps.some(h=>h.entity_id&&l.has(h.entity_id)))))for(let h of c.plugs)h?.entity_id&&!a.has(h.entity_id)&&(a.add(h.entity_id),o.push(h.entity_id))}return{type:"custom:scenic-zha-light-bar",entity:i.light_entity_id,...r?{member_entities:s,member_meta:Object.fromEntries(n.filter(l=>l.entity_id).map(l=>[l.entity_id,{signify:!!l.signify,dimmable:l.kind!=="on_off"}]))}:{},...o.length?{plug_entities:o}:{},name:e.name,icon:e.icon,zone_id:String(i.zone_id),select_entity_id:i.select_entity_id||null,scenes:i.scenes||[],has_signify:!!i.has_signify,umbrella:!!i.umbrella}}function ve(i,e){let t=i?.zones||[];if(e.zone_id!=null&&e.zone_id!==""){let n=String(e.zone_id);return t.find(s=>String(s.zone_id)===n)||null}return e.entity&&t.find(n=>n.light_entity_id===e.entity)||null}function Fr(i){let e=Pt(i);return(i||[]).filter(t=>!t.umbrella).sort((t,n)=>{let s=t.floor_level??1/0,r=n.floor_level??1/0;return s!==r?s-r:ht(t,e).name.localeCompare(ht(n,e).name)})}var pn=class extends HTMLElement{static registryDependencies=[];static async generate(){return{views:[{title:"Lights",path:"lights",icon:"mdi:lamps",panel:!0,cards:[{type:"custom:scenic-zha-app"}]}]}}};async function ri(i,e,t){if(!i._hass||!i._config)return;let n=i._token={},s=await Oe(i._hass,i._tries>0).catch(()=>null);n===i._token&&(e(s)||(t(s),++i._tries<36&&(i._retryTimer=setTimeout(()=>{n===i._token&&(i._token=null,ri(i,e,t))},5*1e3))))}function bs(i){let e=i!=null?String(i):"";for(let t of ut)(!e||String(t._config?.zone_id??"")===e||String(t._config?.entity??"")===e)&&t.refreshShared()}function Ye(i,e,t,n=null){let s=e!=null&&e!==""?String(e):"",r=s&&S.data?.zone_scenes?.[s]||s&&ve(I,{zone_id:s})?.scenes||n||[],o=String(e??t??""),l=o?Ne.get(o):null;if(l)return r.find(c=>c.key===l.scene?.key)||l.scene||null;if(!t)return null;let a=i?.states?.[t]||null;return Q(a)||!a?null:r.find(c=>c.name===a.state||c.key===a.state)||null}function mt(i){let e=S.data?.lamp_scenes?.[i];return e&&S.data?.zone_scenes?.[e.zone_id]?.find(t=>t.key===e.key)||null}function ys(i){let e=!1,t=()=>{e||(e=!0,typeof window<"u"&&window.removeEventListener?.("online",n),typeof document<"u"&&document.removeEventListener?.("visibilitychange",n))},n=s=>{s?.type==="visibilitychange"&&typeof document<"u"&&document.visibilityState!=="visible"||(t(),i())};return typeof window<"u"&&window.addEventListener?.("online",n),typeof document<"u"&&document.addEventListener?.("visibilitychange",n),t}function Ur(){S.onWake?.(),S.onWake=null}function pt(){for(let i of[...S.cards])i._sharedChanged()}function Wr(){S.retry!=null&&clearTimeout(S.retry),Ur(),S.generation+=1,S.onReady&&S.connection?.removeEventListener?.("ready",S.onReady),S.unsub&&Promise.resolve().then(S.unsub).catch(()=>{}),Object.assign(S,{connection:null,onReady:null,unsub:null})}function Ea(i){let e=i?.connection;!e||S.connection===e||(Wr(),S.connection=e,S.onReady=()=>{S.unsub=null,ii(e)},ii(e),e.addEventListener?.("ready",S.onReady))}function _e(i,e){S.cards.add(e),S.data&&e._sharedChanged(),Ea(i)}function Xe(i){S.cards.delete(i),Promise.resolve().then(()=>{S.cards.size||!S.connection||(Wr(),S.data=null)})}function ii(i,e=0){S.retry!=null&&clearTimeout(S.retry),Ur();let t=++S.generation,n=()=>t===S.generation;i.subscribeMessage(s=>{if(!n())return;let r=S.data;S.data=s,Br(r,s),Rt(Object.values(s?.zone_scenes||{}).flat()),pt(),_s();for(let o of[...S.listeners])o(s)},{type:`${P}/subscribe`},{resubscribe:!1}).then(s=>{n()?S.unsub=s:Promise.resolve().then(s).catch(()=>{})},()=>{if(n()){if(e<36){S.retry=setTimeout(()=>ii(i,e+1),5*1e3);return}S.onWake=ys(()=>{S.onWake=null,n()&&S.cards.size&&S.connection===i&&ii(i,0)})}})}function Ht(i,{type:e,...t},n){let s=S.data,r=s&&structuredClone(s);r&&(n(r),S.data=r,pt()),i.callWS({type:`${P}/${e}`,...t}).catch(o=>{r&&S.data===r&&(S.data=s,pt()),Z(u("err_could_not_save",i,{error:ee(o,i)}))})}function Vr(i,e,t=1500){let n=String(i),s=o=>{let l=o?.zone_scenes?.[n];return Array.isArray(l)&&l.find(a=>a.key===e&&a.scene_entity_id)||null},r=s(S.data);return r?Promise.resolve(r):S.connection?new Promise(o=>{let l=!1,a=null,c=h=>{let p=s(h);p&&d(p)},d=h=>{l||(l=!0,a!=null&&clearTimeout(a),S.listeners.delete(c),o(h))};S.listeners.add(c),a=setTimeout(()=>d(null),t)}):Promise.resolve(null)}var Ir={name_taken:"err_name_taken",too_many:"err_too_many",scene_in_use:"err_scene_in_use",unknown_scene:"err_unknown_scene",unauthorized:"err_unauthorized",not_found:"err_not_found",not_loaded:"err_not_loaded"},ee=(i,e="en")=>{let t=i,n=t?.code&&Object.prototype.hasOwnProperty.call(Ir,t.code)?Ir[t.code]:void 0;return t?.message||(n?u(n,e):void 0)||t?.code||String(i)};function Z(i){document.querySelector("home-assistant")?.dispatchEvent(new CustomEvent("hass-notification",{detail:{message:i},bubbles:!0,composed:!0}))}function te(i,e){return Promise.resolve(i).catch(t=>{e?.(t),Z(ee(t))})}function jr(i,e,t){Ht(i,{type:"set_scenes",zone_id:e,scenes:t},n=>{n.layouts=n.layouts||{},n.layouts[e]=t})}var oi=i=>(S.data?.zone_scenes?.[i]??[]).filter(e=>e.kind!=="saved").map(e=>e.key);function ai(i){ni=i}function xe(i,{skip:e}={}){let t=null,n=()=>{window.removeEventListener("pointermove",r),window.removeEventListener("pointerup",o),window.removeEventListener("pointercancel",o)},s=()=>{t=null,i._glide!=null&&cancelAnimationFrame(i._glide),n()};i.addEventListener("pointerdown",l=>{i._glide!=null&&cancelAnimationFrame(i._glide),!(t||l.pointerType!=="mouse"||l.button!==0||e?.(l))&&(t={x:l.clientX,left:i.scrollLeft,moved:!1,v:0,lx:l.clientX,lt:l.timeStamp},window.addEventListener("pointermove",r),window.addEventListener("pointerup",o),window.addEventListener("pointercancel",o))});let r=l=>{if(!t||i.isConnected===!1){s();return}let a=l.clientX-t.x;if(!t.moved&&Math.abs(a)>5&&(t.moved=!0),!t.moved||i._lock)return;i.scrollLeft=t.left-a;let c=l.timeStamp-t.lt;c>0&&(t.v=.7*(-(l.clientX-t.lx)/c)+.3*t.v,t.lx=l.clientX,t.lt=l.timeStamp)},o=l=>{if(!t)return;let{moved:a,v:c,lt:d}=t;if(t=null,n(),!a||i.isConnected===!1)return;let h=p=>p.stopPropagation();if(i.addEventListener("click",h,{capture:!0,once:!0}),setTimeout(()=>i.removeEventListener("click",h,!0),0),l.type==="pointerup"&&l.timeStamp-d<80){let p=performance.now(),m=c,f=_=>{if(i.isConnected===!1)return;let b=Math.min(32,_-p),g=i.scrollLeft;p=_,i.scrollLeft+=m*b,m*=.994**b,Math.abs(m)>.02&&i.scrollLeft!==g&&(i._glide=requestAnimationFrame(f))};i._glide=requestAnimationFrame(f)}}}function li(i="ha-sw"){return customElements.get("ha-switch")?w("ha-switch",{className:i}):w("input",{type:"checkbox",className:i})}function Gr(i,e){i.addEventListener("click",t=>{t.stopPropagation(),e()}),i.addEventListener("keydown",t=>{t.target===i&&(t.key==="Enter"||t.key===" ")&&(t.preventDefault(),t.stopPropagation(),e())})}function mn(i,e,t){let n=i._seen;if(!n||n.length!==t.length)return i._seen=t.map(r=>e.states[r]),!0;let s=!1;for(let r=0;r<t.length;r++){let o=e.states[t[r]];o!==n[r]&&(n[r]=o,s=!0)}return s}function qr(i,e,t){if(!(i>0))return!1;let n=Number(t)>0?Number(t):400,s=Math.min(120,Math.max(48,Math.round(n*.28)));return i>=s||i>=24&&e>.5}var Ca=(i,e,t)=>{let n=i.getBoundingClientRect();return e>=n.left&&e<n.right&&t>=n.top&&t<n.bottom};function ft(i,e,t,n,{handle:s=null,autoScroll:r=!1,onDrop:o=null}={}){let l=null,a=()=>{if(!l)return;let{el:g,timer:v,raf:E}=l;l=null,v!=null&&clearTimeout(v),E!=null&&cancelAnimationFrame(E),g.classList.remove("dragging"),g.style.transform=""},c=()=>{if(!l)return;let{el:g,grab:v,x:E,y:C}=l;g.style.transform="";let $=g.getBoundingClientRect();g.style.transform=`translate(${E-v.x-$.left}px, ${C-v.y-$.top}px)`},d=()=>{if(!l)return;let g=l,v=e(),E=v.find(C=>C!==g.el&&Ca(C,g.x,g.y));E&&E[v.indexOf(E)>v.indexOf(g.el)?"after":"before"](g.el),c()},h=()=>{if(!l?.dragging||i.isConnected===!1){a();return}let g=i.getBoundingClientRect(),v=l.x>g.right-56?1:l.x<g.left+56?-1:0;v&&(i.scrollLeft+=v*9,d()),l&&(l.raf=requestAnimationFrame(h))},p=()=>e().map(g=>g.dataset.id??""),m=()=>{if(!l||i.isConnected===!1){a();return}l.timer!=null&&clearTimeout(l.timer),l.timer=null,l.dragging=!0,l.el.classList.add("dragging");try{i.setPointerCapture(l.pointer)}catch{}c(),r&&(l.raf=requestAnimationFrame(h))},f=g=>{if(!l||g.pointerId!==l.pointer)return;let{el:v,timer:E,dragging:C,raf:$,startIds:A}=l;l=null,E!=null&&clearTimeout(E),$!=null&&cancelAnimationFrame($),v.classList.remove("dragging"),v.style.transform="";let z=p();C&&z.some((T,O)=>T!==A[O])&&n(z),C&&o?.()};i.addEventListener("pointerdown",g=>{if(l)return;let v=g.target,E=t()&&g.button===0&&v?e().find(T=>T.contains(v)):void 0,C=v?.closest("button")??null,$=s&&v?v.closest(s):null;if(!E||C&&C!==E&&!$)return;let A=g.pointerType==="touch";if(s&&A&&!$)return;let z=E.getBoundingClientRect();l={el:E,pointer:g.pointerId,x:g.clientX,y:g.clientY,from:[g.clientX,g.clientY],grab:{x:g.clientX-z.left,y:g.clientY-z.top},dragging:!1,startIds:p(),timer:A&&!s?setTimeout(m,250):null,raf:null}}),i.addEventListener("pointermove",g=>{if(!(!l||g.pointerId!==l.pointer)){if(l.x=g.clientX,l.y=g.clientY,!l.dragging){if(Math.hypot(l.x-l.from[0],l.y-l.from[1])<6)return;if(l.timer){f(g);return}m()}d()}}),i.addEventListener("pointerup",f),i.addEventListener("pointercancel",f),i.addEventListener("contextmenu",g=>{t()&&g.preventDefault()}),i.addEventListener("keydown",g=>{let E={ArrowLeft:-1,ArrowUp:-1,ArrowRight:1,ArrowDown:1}[g.key],C=e(),$=g.target,A=$?C.indexOf($):-1;if(!t()||!E||A<0||!$)return;g.preventDefault();let z=C[A+E];z&&(z[E>0?"after":"before"]($),n(p()),$.focus())});let _=g=>{l?.dragging&&g.preventDefault()},b=!1;return{isDragging(){return!!l?.dragging},sync(){t()!==b&&(b=t(),b?i.addEventListener("touchmove",_,{passive:!1}):i.removeEventListener("touchmove",_))},destroy(){a(),b&&(b=!1,i.removeEventListener("touchmove",_))}}}function ci(i,e,t,n="en"){let s=w("div",{className:"snav",hidden:!0}),r=(m,f,_,b)=>{let g=w("button",{type:"button",className:"sbtn",title:u(_,n)},F(`mdi:${m}`));return g.setAttribute("aria-label",u(b,n,{label:t})),g.addEventListener("click",()=>c(f)),g},o=()=>{let m=Math.max(0,i.scrollWidth-i.clientWidth),f=m>2;s.hidden=!f,d.disabled=!f||i.scrollLeft<=1,h.disabled=!f||i.scrollLeft>=m-1},l=null,a=()=>{o(),!(typeof requestAnimationFrame!="function"||l!==null)&&(l=requestAnimationFrame(()=>{l=null,o()}))},c=m=>{typeof cancelAnimationFrame=="function"&&i._glide!=null&&cancelAnimationFrame(i._glide);let f=Math.max(0,i.scrollWidth-i.clientWidth),_=Math.max(120,Math.round(i.clientWidth*.8)),b=Math.max(0,Math.min(f,i.scrollLeft+m*_)),g=window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;typeof i.scrollTo=="function"?i.scrollTo({left:b,behavior:g?"auto":"smooth"}):i.scrollLeft=b,o()},d=r("chevron-left",-1,"ui_scroll_left","ui_scroll_label_left"),h=r("chevron-right",1,"ui_scroll_right","ui_scroll_label_right");return s.append(d,h),e.append(s),(typeof matchMedia!="function"||matchMedia("(hover: hover) and (pointer: fine)").matches)&&i.addEventListener("scroll",o,{passive:!0}),i._syncScrollNav=a,a(),{nav:s,prev:d,next:h,sync:a}}function Bt(i,e,t=n=>n.entity_id){if(!Array.isArray(i)||!Array.isArray(e)||!e.length)return i?[...i]:[];let n=new Map(e.map((s,r)=>[String(s),r]));return[...i].sort((s,r)=>(n.get(String(t(s)))??e.length)-(n.get(String(t(r)))??e.length))}function Zr(i,e="en"){let t=w("span",{className:"handle",title:i??u("ui_hold_drag_move",e)});return t.setAttribute("aria-hidden","true"),t.innerHTML='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>',t}function fn(i,e){xs(`/config/${i==="script"?"script":"automation"}/edit/${encodeURIComponent(String(e))}`)}function di(i){let e=i;for(;e;){if(e.scrollHeight>e.clientHeight+1){let n=typeof getComputedStyle=="function"?getComputedStyle(e).overflowY:"";if(n==="auto"||n==="scroll"||n==="overlay")return e}let t=e.getRootNode?.();e=e.parentElement||(t instanceof ShadowRoot?t.host:null)}return document.scrollingElement||document.documentElement||null}function xs(i){history.pushState(null,"",i),window.dispatchEvent(new CustomEvent("location-changed"))}function Yr(i=document){let e=i?.activeElement??null;for(;e&&e.shadowRoot?.activeElement;)e=e.shadowRoot.activeElement;return e??null}function Ss(){for(let i of[...Re])i.close()}var Ta='input, textarea, select, [role="slider"], ha-slider, ha-switch, .lp-wheel, .lp-ct-disc, .handle',ui=class extends G{static styles=L`
     dialog {
       border: none;
       padding: 0;
@@ -3150,515 +170,13 @@
       min-height: 40px;
       -webkit-tap-highlight-color: transparent;
     }
-  `;
-    _dialog;
-    _grab;
-    _title;
-    _body;
-    _foot;
-    _opener;
-    _beforeClose;
-    _closingGuard;
-    _dismissedByUser;
-    _dragDismiss;
-    _animating;
-    _dragTimer;
-    _onTransEnd;
-    _cancelHandleDrag;
-    _bodyDrag;
-    _suppressBackdropClick;
-    _suppressClickTimer;
-    constructor() {
-      super();
-      this._dialog = null;
-      this._grab = null;
-      this._title = null;
-      this._body = null;
-      this._foot = null;
-      this._opener = null;
-      this._beforeClose = null;
-      this._closingGuard = false;
-      this._dismissedByUser = false;
-      this._dragDismiss = true;
-      this._animating = false;
-      this._dragTimer = null;
-      this._onTransEnd = null;
-      this._cancelHandleDrag = null;
-      this._bodyDrag = null;
-      this._suppressBackdropClick = false;
-      this._suppressClickTimer = null;
-    }
-    shouldUpdate() {
-      return !this.hasUpdated;
-    }
-    render() {
-      return b2`<dialog aria-modal="true" aria-labelledby="title" tabindex="-1"><div class="grab" aria-hidden="true"><span class="grab-pill"></span></div><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
-    }
-    firstUpdated() {
-      const root = this.renderRoot;
-      this._dialog = root.querySelector("dialog");
-      this._grab = root.querySelector(".grab");
-      this._title = root.querySelector("h2");
-      this._body = root.querySelector(".body");
-      this._foot = root.querySelector(".foot");
-      const dialog = this._dialog;
-      const grab = this._grab;
-      const title = this._title;
-      const body = this._body;
-      if (!dialog || !grab || !title || !body) return;
-      dialog.addEventListener("click", (ev) => {
-        if (this._suppressBackdropClick) {
-          this._suppressBackdropClick = false;
-          return;
-        }
-        if (ev.target === dialog) void this._attemptDismiss("backdrop");
-      });
-      dialog.addEventListener("cancel", (ev) => {
-        if (this._beforeClose) {
-          ev.preventDefault();
-          void this._attemptDismiss("escape");
-        }
-      });
-      dialog.addEventListener("close", () => {
-        this._cleanupDrag();
-        openSheets.delete(this);
-        this._restoreFocus();
-        this.dispatchEvent(new CustomEvent("close"));
-        this.remove();
-      });
-      const onHandleDown = (ev) => {
-        if (!this._isBottomSheetDragEnabled() || ev.isPrimary === false || ev.pointerType === "mouse" && ev.button !== 0 || this._cancelHandleDrag) {
-          return;
-        }
-        const drag = {
-          id: ev.pointerId,
-          target: ev.currentTarget,
-          y: ev.clientY,
-          ly: ev.clientY,
-          lt: ev.timeStamp,
-          vy: 0,
-          moved: false
-        };
-        const onMove = (me) => {
-          if (me.pointerId !== drag.id) return;
-          if (!drag.moved) {
-            if (me.clientY - drag.y <= 4) return;
-            drag.moved = true;
-            drag.y = Math.min(me.clientY, drag.y + 4);
-            try {
-              drag.target?.setPointerCapture?.(me.pointerId);
-            } catch {
-            }
-          }
-          const dt = me.timeStamp - drag.lt;
-          if (dt > 0) {
-            drag.vy = 0.7 * ((me.clientY - drag.ly) / dt) + 0.3 * drag.vy;
-            drag.ly = me.clientY;
-            drag.lt = me.timeStamp;
-          }
-          this._applyDrag(Math.max(0, me.clientY - drag.y));
-        };
-        const onEnd = (ee) => {
-          if (ee.pointerId !== drag.id) return;
-          this._cancelHandleDrag?.();
-          if (!drag.moved) return;
-          this._suppressNextBackdropClick();
-          const dy = Math.max(0, ee.clientY - drag.y);
-          const vy = ee.timeStamp - drag.lt > 100 ? 0 : drag.vy;
-          this._finishDrag(dy, vy, ee.type === "pointercancel");
-        };
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onEnd);
-        window.addEventListener("pointercancel", onEnd);
-        this._cancelHandleDrag = () => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onEnd);
-          window.removeEventListener("pointercancel", onEnd);
-          this._cancelHandleDrag = null;
-          if (drag.moved) {
-            try {
-              drag.target?.releasePointerCapture?.(drag.id);
-            } catch {
-            }
-          }
-        };
-      };
-      grab.addEventListener("pointerdown", onHandleDown);
-      title.addEventListener("pointerdown", onHandleDown);
-      body.addEventListener(
-        "touchstart",
-        (ev) => {
-          this._bodyDrag = null;
-          if (!this._isBottomSheetDragEnabled() || ev.touches.length !== 1 || body.scrollTop > 0) return;
-          const path = ev.composedPath?.() ?? (ev.target ? [ev.target] : []);
-          if (path.some(
-            (n5) => Boolean(n5?.matches?.(SHEET_DRAG_SKIP))
-          )) {
-            return;
-          }
-          for (const n5 of path) {
-            if (n5 === body) break;
-            const scrollTop = n5?.scrollTop;
-            if (typeof scrollTop === "number" && scrollTop > 0) return;
-          }
-          const t6 = ev.touches[0];
-          this._bodyDrag = {
-            id: t6.identifier,
-            x: t6.clientX,
-            y: t6.clientY,
-            ly: t6.clientY,
-            lt: ev.timeStamp,
-            vy: 0,
-            state: "pending"
-          };
-        },
-        { passive: true }
-      );
-      body.addEventListener(
-        "touchmove",
-        (ev) => {
-          const d3 = this._bodyDrag;
-          if (!d3 || d3.state === "ignored") return;
-          if (ev.touches.length !== 1) {
-            if (d3.state === "dragging") {
-              this._finishDrag(0, 0, true);
-              this._bodyDrag = null;
-            } else {
-              d3.state = "ignored";
-            }
-            return;
-          }
-          const t6 = [...ev.touches].find((item) => item.identifier === d3.id) || ev.touches[0];
-          const dx = t6.clientX - d3.x;
-          const dy = t6.clientY - d3.y;
-          if (d3.state === "pending") {
-            if (body.scrollTop > 0) {
-              d3.state = "ignored";
-              return;
-            }
-            if (Math.hypot(dx, dy) < 8) return;
-            if (dy > 0 && dy > Math.abs(dx) * 1.2) {
-              d3.state = "dragging";
-              d3.y = Math.min(t6.clientY, d3.y + 8);
-            } else {
-              d3.state = "ignored";
-              return;
-            }
-          }
-          ev.preventDefault();
-          const dt = ev.timeStamp - d3.lt;
-          if (dt > 0) {
-            d3.vy = 0.7 * ((t6.clientY - d3.ly) / dt) + 0.3 * d3.vy;
-            d3.ly = t6.clientY;
-            d3.lt = ev.timeStamp;
-          }
-          this._applyDrag(Math.max(0, t6.clientY - d3.y));
-        },
-        { passive: false }
-      );
-      const onBodyTouchEnd = (ev) => {
-        const d3 = this._bodyDrag;
-        if (!d3) return;
-        this._bodyDrag = null;
-        if (d3.state !== "dragging") return;
-        const t6 = [...ev.changedTouches || []].find((item) => item.identifier === d3.id) || { clientY: d3.ly };
-        const dy = Math.max(0, t6.clientY - d3.y);
-        const vy = ev.timeStamp - d3.lt > 100 ? 0 : d3.vy;
-        if (dy > 0) this._suppressNextBackdropClick();
-        this._finishDrag(dy, vy, ev.type === "touchcancel");
-      };
-      body.addEventListener("touchend", onBodyTouchEnd, { passive: true });
-      body.addEventListener("touchcancel", onBodyTouchEnd, { passive: true });
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      openSheets.delete(this);
-      this._opener = null;
-      this._cleanupDrag();
-    }
-    async _attemptDismiss(reason) {
-      if (!this._beforeClose) {
-        this._dismissedByUser = true;
-        this.close();
-        return;
-      }
-      if (this._closingGuard) return;
-      this._closingGuard = true;
-      try {
-        const ok = await this._beforeClose(reason);
-        if (ok !== false) {
-          this._dismissedByUser = true;
-          this.close();
-        }
-      } catch (err) {
-        toast(errorText(err));
-      } finally {
-        this._closingGuard = false;
-      }
-    }
-    _suppressNextBackdropClick() {
-      if (this._suppressClickTimer != null) clearTimeout(this._suppressClickTimer);
-      this._suppressBackdropClick = true;
-      this._suppressClickTimer = setTimeout(() => {
-        this._suppressBackdropClick = false;
-        this._suppressClickTimer = null;
-      }, 0);
-    }
-    _isBottomSheetDragEnabled() {
-      return Boolean(
-        this._dragDismiss && this._dialog?.open && !this._closingGuard && !this._animating && window.matchMedia?.("(max-width: 600px)")?.matches
-      );
-    }
-    _clearTransition() {
-      if (this._dragTimer != null) {
-        clearTimeout(this._dragTimer);
-        this._dragTimer = null;
-      }
-      if (this._onTransEnd && this._dialog) {
-        this._dialog.removeEventListener?.("transitionend", this._onTransEnd);
-        this._onTransEnd = null;
-      }
-      this._animating = false;
-    }
-    _resetDragStyle() {
-      this._clearTransition();
-      if (!this._dialog) return;
-      this._dialog.classList.remove("dragging", "settling", "dismissing");
-      this._dialog.style.transform = "";
-      this._dialog.style.removeProperty?.("--sheet-backdrop-alpha");
-    }
-    _applyDrag(dy) {
-      if (!this._dialog) return;
-      const y3 = Math.max(0, dy);
-      this._clearTransition();
-      this._dialog.classList.remove("settling", "dismissing");
-      this._dialog.classList.add("dragging");
-      this._dialog.style.transform = `translateY(${y3}px)`;
-      const h3 = this._dialog.getBoundingClientRect?.().height || 400;
-      const alpha = Math.max(0, 0.42 * (1 - y3 / h3));
-      this._dialog.style.setProperty?.("--sheet-backdrop-alpha", alpha.toFixed(3));
-    }
-    _runTransition(cls, transform, backdropAlpha, fallbackMs, done) {
-      if (!this._dialog) return;
-      this._animating = true;
-      this._dialog.classList.add(cls);
-      this._dialog.style.transform = transform;
-      if (backdropAlpha === null) this._dialog.style.removeProperty?.("--sheet-backdrop-alpha");
-      else this._dialog.style.setProperty?.("--sheet-backdrop-alpha", String(backdropAlpha));
-      let finished = false;
-      const finish = () => {
-        if (finished) return;
-        finished = true;
-        this._clearTransition();
-        done();
-      };
-      this._onTransEnd = (ev) => {
-        if (ev.target === this._dialog && ev.propertyName === "transform") finish();
-      };
-      this._dialog.addEventListener("transitionend", this._onTransEnd);
-      this._dragTimer = setTimeout(finish, fallbackMs);
-    }
-    _finishDrag(dy, vy, cancelled) {
-      if (!this._dialog) return;
-      this._dialog.classList.remove("dragging");
-      const h3 = this._dialog.getBoundingClientRect?.().height || 400;
-      const dismiss = !cancelled && shouldDismissSheetDrag(dy, vy, h3);
-      const reduced = Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-      if (!dismiss) {
-        if (dy <= 0 || reduced) {
-          this._resetDragStyle();
-          return;
-        }
-        this._runTransition("settling", "translateY(0)", null, 240, () => this._resetDragStyle());
-      } else if (this._beforeClose) {
-        this._resetDragStyle();
-        void this._attemptDismiss("drag");
-      } else {
-        if (reduced) {
-          this._resetDragStyle();
-          void this._attemptDismiss("drag");
-          return;
-        }
-        this._runTransition("dismissing", "translateY(100%)", "0", 220, () => {
-          this._resetDragStyle();
-          void this._attemptDismiss("drag");
-        });
-      }
-    }
-    _cleanupDrag() {
-      this._cancelHandleDrag?.();
-      this._bodyDrag = null;
-      if (this._suppressClickTimer != null) {
-        clearTimeout(this._suppressClickTimer);
-        this._suppressClickTimer = null;
-      }
-      this._suppressBackdropClick = false;
-      this._resetDragStyle();
-    }
-    setWide(on) {
-      this._dialog?.classList.toggle("wide", Boolean(on));
-    }
-    _findFirstFocusable(dialog) {
-      const candidates = dialog.querySelectorAll(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      );
-      for (const el of candidates) {
-        if (!el.closest("[hidden]")) return el;
-      }
-      return null;
-    }
-    _restoreFocus() {
-      const opener = this._opener;
-      this._opener = null;
-      if (opener?.isConnected && typeof opener.focus === "function") {
-        opener.focus();
-      }
-    }
-    open({
-      title = "",
-      label = "",
-      body = null,
-      footer = null,
-      wide = false,
-      beforeClose = null,
-      dragDismiss = true
-    } = {}) {
-      if (!this.hasUpdated) this.performUpdate();
-      const dialog = this._dialog;
-      if (!dialog) return;
-      this._opener = deepActiveElement();
-      this._beforeClose = beforeClose;
-      this._dragDismiss = Boolean(dragDismiss);
-      dialog.classList.toggle("draggable", this._dragDismiss);
-      this.setWide(wide);
-      if (this._title) this._title.textContent = title;
-      if (!title && label) {
-        dialog.removeAttribute("aria-labelledby");
-        dialog.setAttribute("aria-label", label);
-      } else {
-        dialog.removeAttribute("aria-label");
-        dialog.setAttribute("aria-labelledby", "title");
-      }
-      if (body) this._body?.append(body);
-      if (footer) this._foot?.append(footer);
-      openSheets.add(this);
-      dialog.showModal();
-      const active = deepActiveElement();
-      if (!active || !dialog.contains(active)) {
-        const firstFocusable = this._findFirstFocusable(dialog);
-        if (firstFocusable) {
-          firstFocusable.focus();
-        } else {
-          if (!dialog.hasAttribute("tabindex")) dialog.setAttribute("tabindex", "-1");
-          dialog.focus();
-        }
-      }
-    }
-    close() {
-      openSheets.delete(this);
-      if (this._dialog?.open) {
-        this._dialog.close();
-        this._restoreFocus();
-      } else {
-        this._cleanupDrag();
-        this._restoreFocus();
-        this.remove();
-      }
-    }
-  };
-  function openSheet({
-    title = "",
-    label = "",
-    body = null,
-    footer = null,
-    wide = false,
-    beforeClose = null,
-    dragDismiss = true
-  } = {}) {
-    const sheet = document.createElement("scenic-zha-sheet");
-    document.body.appendChild(sheet);
-    sheet.open({ title, label, body, footer, wide, beforeClose, dragDismiss });
-    return sheet;
-  }
-  var textButton = (label, onclick, color = "var(--primary-color)") => mk("button", {
-    type: "button",
-    textContent: label,
-    onclick,
-    style: `border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px; border-radius: 18px;
-          cursor: pointer; color: ${color};`
-  });
-  function sheetFooter(buttons) {
-    const frag = document.createDocumentFragment();
-    frag.append(...buttons.filter((b3) => Boolean(b3)));
-    return frag;
-  }
-  function penButton(label, onClick) {
-    const btn = textButton("", onClick);
-    btn.style.cssText += "margin-right: auto; display: grid; place-items: center;";
-    btn.title = label;
-    btn.setAttribute("aria-label", label);
-    btn.append(haIcon("mdi:pencil"));
-    return btn;
-  }
-  function chipButton(label, onClick, { pressed = null, data = null } = {}) {
-    const btn = mk("button", { type: "button", className: "chip", textContent: label, onclick: onClick });
-    if (data) Object.assign(btn.dataset, data);
-    if (pressed != null) btn.setAttribute("aria-pressed", String(Boolean(pressed)));
-    return btn;
-  }
-  function gallerySection(title, cards, { carousel = false, lang = "en" } = {}) {
-    const head = mk("div", { className: "sec-head" }, mk("h3", { textContent: title }));
-    const wrap = mk("section", { className: "sec" }, head);
-    if (carousel) {
-      const slot = mk("span");
-      head.append(slot);
-      const strip = mk("div", { className: "gstrip" }, ...cards);
-      strip.style.setProperty("--grows", String(gallerySectionRows(cards.length)));
-      const scroller = mk("div", { className: "gstrip-scroll" }, strip);
-      freeScroll(scroller);
-      attachScrollButtons(scroller, slot, title, lang);
-      wrap.append(scroller);
-      return { wrap, strip: scroller };
-    }
-    wrap.append(mk("div", { className: "grid-2" }, ...cards));
-    return { wrap, strip: null };
-  }
-  function confirmAction(question, actionLabel, opts) {
-    return new Promise((resolve) => {
-      const q = mk("p", {
-        textContent: question,
-        style: "margin: 0; padding: 22px 24px 6px; font-size: 16px;"
-      });
-      let sheet = null;
-      const choices = [
-        [t3("common_cancel", opts?.lang), false],
-        [actionLabel, true]
-      ];
-      const footer = sheetFooter(
-        choices.map(
-          ([label, answer]) => textButton(
-            label,
-            () => {
-              resolve(answer);
-              sheet?.close();
-            },
-            answer ? "var(--error-color, #db4437)" : void 0
-          )
-        )
-      );
-      sheet = openSheet({ title: "", label: question, body: q, footer, dragDismiss: false });
-      sheet.addEventListener("close", () => resolve(false));
-    });
-  }
-
-  // frontend/src/styles.ts
-  var TACTILE_CSS = i`
+  `;_dialog;_grab;_title;_body;_foot;_opener;_beforeClose;_closingGuard;_dismissedByUser;_dragDismiss;_animating;_dragTimer;_onTransEnd;_cancelHandleDrag;_bodyDrag;_suppressBackdropClick;_suppressClickTimer;constructor(){super(),this._dialog=null,this._grab=null,this._title=null,this._body=null,this._foot=null,this._opener=null,this._beforeClose=null,this._closingGuard=!1,this._dismissedByUser=!1,this._dragDismiss=!0,this._animating=!1,this._dragTimer=null,this._onTransEnd=null,this._cancelHandleDrag=null,this._bodyDrag=null,this._suppressBackdropClick=!1,this._suppressClickTimer=null}shouldUpdate(){return!this.hasUpdated}render(){return y`<dialog aria-modal="true" aria-labelledby="title" tabindex="-1"><div class="grab" aria-hidden="true"><span class="grab-pill"></span></div><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`}firstUpdated(){let e=this.renderRoot;this._dialog=e.querySelector("dialog"),this._grab=e.querySelector(".grab"),this._title=e.querySelector("h2"),this._body=e.querySelector(".body"),this._foot=e.querySelector(".foot");let t=this._dialog,n=this._grab,s=this._title,r=this._body;if(!t||!n||!s||!r)return;t.addEventListener("click",a=>{if(this._suppressBackdropClick){this._suppressBackdropClick=!1;return}a.target===t&&this._attemptDismiss("backdrop")}),t.addEventListener("cancel",a=>{this._beforeClose&&(a.preventDefault(),this._attemptDismiss("escape"))}),t.addEventListener("close",()=>{this._cleanupDrag(),Re.delete(this),this._restoreFocus(),this.dispatchEvent(new CustomEvent("close")),this.remove()});let o=a=>{if(!this._isBottomSheetDragEnabled()||a.isPrimary===!1||a.pointerType==="mouse"&&a.button!==0||this._cancelHandleDrag)return;let c={id:a.pointerId,target:a.currentTarget,y:a.clientY,ly:a.clientY,lt:a.timeStamp,vy:0,moved:!1},d=p=>{if(p.pointerId!==c.id)return;if(!c.moved){if(p.clientY-c.y<=4)return;c.moved=!0,c.y=Math.min(p.clientY,c.y+4);try{c.target?.setPointerCapture?.(p.pointerId)}catch{}}let m=p.timeStamp-c.lt;m>0&&(c.vy=.7*((p.clientY-c.ly)/m)+.3*c.vy,c.ly=p.clientY,c.lt=p.timeStamp),this._applyDrag(Math.max(0,p.clientY-c.y))},h=p=>{if(p.pointerId!==c.id||(this._cancelHandleDrag?.(),!c.moved))return;this._suppressNextBackdropClick();let m=Math.max(0,p.clientY-c.y),f=p.timeStamp-c.lt>100?0:c.vy;this._finishDrag(m,f,p.type==="pointercancel")};window.addEventListener("pointermove",d),window.addEventListener("pointerup",h),window.addEventListener("pointercancel",h),this._cancelHandleDrag=()=>{if(window.removeEventListener("pointermove",d),window.removeEventListener("pointerup",h),window.removeEventListener("pointercancel",h),this._cancelHandleDrag=null,c.moved)try{c.target?.releasePointerCapture?.(c.id)}catch{}}};n.addEventListener("pointerdown",o),s.addEventListener("pointerdown",o),r.addEventListener("touchstart",a=>{if(this._bodyDrag=null,!this._isBottomSheetDragEnabled()||a.touches.length!==1||r.scrollTop>0)return;let c=a.composedPath?.()??(a.target?[a.target]:[]);if(c.some(h=>!!h?.matches?.(Ta)))return;for(let h of c){if(h===r)break;let p=h?.scrollTop;if(typeof p=="number"&&p>0)return}let d=a.touches[0];this._bodyDrag={id:d.identifier,x:d.clientX,y:d.clientY,ly:d.clientY,lt:a.timeStamp,vy:0,state:"pending"}},{passive:!0}),r.addEventListener("touchmove",a=>{let c=this._bodyDrag;if(!c||c.state==="ignored")return;if(a.touches.length!==1){c.state==="dragging"?(this._finishDrag(0,0,!0),this._bodyDrag=null):c.state="ignored";return}let d=[...a.touches].find(f=>f.identifier===c.id)||a.touches[0],h=d.clientX-c.x,p=d.clientY-c.y;if(c.state==="pending"){if(r.scrollTop>0){c.state="ignored";return}if(Math.hypot(h,p)<8)return;if(p>0&&p>Math.abs(h)*1.2)c.state="dragging",c.y=Math.min(d.clientY,c.y+8);else{c.state="ignored";return}}a.preventDefault();let m=a.timeStamp-c.lt;m>0&&(c.vy=.7*((d.clientY-c.ly)/m)+.3*c.vy,c.ly=d.clientY,c.lt=a.timeStamp),this._applyDrag(Math.max(0,d.clientY-c.y))},{passive:!1});let l=a=>{let c=this._bodyDrag;if(!c||(this._bodyDrag=null,c.state!=="dragging"))return;let d=[...a.changedTouches||[]].find(m=>m.identifier===c.id)||{clientY:c.ly},h=Math.max(0,d.clientY-c.y),p=a.timeStamp-c.lt>100?0:c.vy;h>0&&this._suppressNextBackdropClick(),this._finishDrag(h,p,a.type==="touchcancel")};r.addEventListener("touchend",l,{passive:!0}),r.addEventListener("touchcancel",l,{passive:!0})}disconnectedCallback(){super.disconnectedCallback(),Re.delete(this),this._opener=null,this._cleanupDrag()}async _attemptDismiss(e){if(!this._beforeClose){this._dismissedByUser=!0,this.close();return}if(!this._closingGuard){this._closingGuard=!0;try{await this._beforeClose(e)!==!1&&(this._dismissedByUser=!0,this.close())}catch(t){Z(ee(t))}finally{this._closingGuard=!1}}}_suppressNextBackdropClick(){this._suppressClickTimer!=null&&clearTimeout(this._suppressClickTimer),this._suppressBackdropClick=!0,this._suppressClickTimer=setTimeout(()=>{this._suppressBackdropClick=!1,this._suppressClickTimer=null},0)}_isBottomSheetDragEnabled(){return!!(this._dragDismiss&&this._dialog?.open&&!this._closingGuard&&!this._animating&&window.matchMedia?.("(max-width: 600px)")?.matches)}_clearTransition(){this._dragTimer!=null&&(clearTimeout(this._dragTimer),this._dragTimer=null),this._onTransEnd&&this._dialog&&(this._dialog.removeEventListener?.("transitionend",this._onTransEnd),this._onTransEnd=null),this._animating=!1}_resetDragStyle(){this._clearTransition(),this._dialog&&(this._dialog.classList.remove("dragging","settling","dismissing"),this._dialog.style.transform="",this._dialog.style.removeProperty?.("--sheet-backdrop-alpha"))}_applyDrag(e){if(!this._dialog)return;let t=Math.max(0,e);this._clearTransition(),this._dialog.classList.remove("settling","dismissing"),this._dialog.classList.add("dragging"),this._dialog.style.transform=`translateY(${t}px)`;let n=this._dialog.getBoundingClientRect?.().height||400,s=Math.max(0,.42*(1-t/n));this._dialog.style.setProperty?.("--sheet-backdrop-alpha",s.toFixed(3))}_runTransition(e,t,n,s,r){if(!this._dialog)return;this._animating=!0,this._dialog.classList.add(e),this._dialog.style.transform=t,n===null?this._dialog.style.removeProperty?.("--sheet-backdrop-alpha"):this._dialog.style.setProperty?.("--sheet-backdrop-alpha",String(n));let o=!1,l=()=>{o||(o=!0,this._clearTransition(),r())};this._onTransEnd=a=>{a.target===this._dialog&&a.propertyName==="transform"&&l()},this._dialog.addEventListener("transitionend",this._onTransEnd),this._dragTimer=setTimeout(l,s)}_finishDrag(e,t,n){if(!this._dialog)return;this._dialog.classList.remove("dragging");let s=this._dialog.getBoundingClientRect?.().height||400,r=!n&&qr(e,t,s),o=!!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;if(r)if(this._beforeClose)this._resetDragStyle(),this._attemptDismiss("drag");else{if(o){this._resetDragStyle(),this._attemptDismiss("drag");return}this._runTransition("dismissing","translateY(100%)","0",220,()=>{this._resetDragStyle(),this._attemptDismiss("drag")})}else{if(e<=0||o){this._resetDragStyle();return}this._runTransition("settling","translateY(0)",null,240,()=>this._resetDragStyle())}}_cleanupDrag(){this._cancelHandleDrag?.(),this._bodyDrag=null,this._suppressClickTimer!=null&&(clearTimeout(this._suppressClickTimer),this._suppressClickTimer=null),this._suppressBackdropClick=!1,this._resetDragStyle()}setWide(e){this._dialog?.classList.toggle("wide",!!e)}_findFirstFocusable(e){let t=e.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');for(let n of t)if(!n.closest("[hidden]"))return n;return null}_restoreFocus(){let e=this._opener;this._opener=null,e?.isConnected&&typeof e.focus=="function"&&e.focus()}open({title:e="",label:t="",body:n=null,footer:s=null,wide:r=!1,beforeClose:o=null,dragDismiss:l=!0}={}){this.hasUpdated||this.performUpdate();let a=this._dialog;if(!a)return;this._opener=Yr(),this._beforeClose=o,this._dragDismiss=!!l,a.classList.toggle("draggable",this._dragDismiss),this.setWide(r),this._title&&(this._title.textContent=e),!e&&t?(a.removeAttribute("aria-labelledby"),a.setAttribute("aria-label",t)):(a.removeAttribute("aria-label"),a.setAttribute("aria-labelledby","title")),n&&this._body?.append(n),s&&this._foot?.append(s),Re.add(this),a.showModal();let c=Yr();if(!c||!a.contains(c)){let d=this._findFirstFocusable(a);d?d.focus():(a.hasAttribute("tabindex")||a.setAttribute("tabindex","-1"),a.focus())}}close(){Re.delete(this),this._dialog?.open?(this._dialog.close(),this._restoreFocus()):(this._cleanupDrag(),this._restoreFocus(),this.remove())}};function Le({title:i="",label:e="",body:t=null,footer:n=null,wide:s=!1,beforeClose:r=null,dragDismiss:o=!0}={}){let l=document.createElement("scenic-zha-sheet");return document.body.appendChild(l),l.open({title:i,label:e,body:t,footer:n,wide:s,beforeClose:r,dragDismiss:o}),l}var Ke=(i,e,t="var(--primary-color)")=>w("button",{type:"button",textContent:i,onclick:e,style:`border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px; border-radius: 18px;
+          cursor: pointer; color: ${t};`});function gn(i){let e=document.createDocumentFragment();return e.append(...i.filter(t=>!!t)),e}function Xr(i,e){let t=Ke("",e);return t.style.cssText+="margin-right: auto; display: grid; place-items: center;",t.title=i,t.setAttribute("aria-label",i),t.append(F("mdi:pencil")),t}function hi(i,e,{pressed:t=null,data:n=null}={}){let s=w("button",{type:"button",className:"chip",textContent:i,onclick:e});return n&&Object.assign(s.dataset,n),t!=null&&s.setAttribute("aria-pressed",String(!!t)),s}function ws(i,e,{carousel:t=!1,lang:n="en"}={}){let s=w("div",{className:"sec-head"},w("h3",{textContent:i})),r=w("section",{className:"sec"},s);if(t){let o=w("span");s.append(o);let l=w("div",{className:"gstrip"},...e);l.style.setProperty("--grows",String(wr(e.length)));let a=w("div",{className:"gstrip-scroll"},l);return xe(a),ci(a,o,i,n),r.append(a),{wrap:r,strip:a}}return r.append(w("div",{className:"grid-2"},...e)),{wrap:r,strip:null}}function gt(i,e,t){return new Promise(n=>{let s=w("p",{textContent:i,style:"margin: 0; padding: 22px 24px 6px; font-size: 16px;"}),r=null,o=[[u("common_cancel",t?.lang),!1],[e,!0]],l=gn(o.map(([a,c])=>Ke(a,()=>{n(c),r?.close()},c?"var(--error-color, #db4437)":void 0)));r=Le({title:"",label:i,body:s,footer:l,dragDismiss:!1}),r.addEventListener("close",()=>n(!1))})}var ae=L`
   :host { --tt-card: var(--ha-card-background, var(--card-background-color, #fff));
           --tt-rim: inset 0 0 0 1px var(--divider-color);
           --tt-raise: 0 1px 1px rgba(0, 0, 0, 0.06), 0 3px 6px -2px rgba(0, 0, 0, 0.1), 0 10px 20px -8px rgba(0, 0, 0, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.1);
           --tt-sink: inset 0 2px 5px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(0, 0, 0, 0.04);
-          --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14); }`;
-  var BADGE_BASE_CSS = i`
+          --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14); }`,ks=L`
   .badge { position: relative; width: var(--badge, 40px); height: var(--badge, 40px); border-radius: 50%; flex: none;
            display: grid; place-items: center; --mdc-icon-size: var(--badge-ic, 22px);
            border: 0; padding: 0; margin: 0; font: inherit;
@@ -3667,9 +185,8 @@
            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14), inset 0 0 0 1px color-mix(in srgb, var(--primary-text-color) 12%, transparent);
            -webkit-tap-highlight-color: transparent;
            transition: translate 80ms, scale 80ms, box-shadow 140ms, background 180ms, color 180ms; }
-  @media (prefers-reduced-motion: reduce) { .badge { transition: none !important; } }`;
-  var ICON_BADGE_CSS = i`
-  ${BADGE_BASE_CSS}
+  @media (prefers-reduced-motion: reduce) { .badge { transition: none !important; } }`,be=L`
+  ${ks}
   /* Ensures a >= 44 px tap target even on 40 px icon buttons. */
   button.badge { cursor: pointer; }
   button.badge::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
@@ -3686,8 +203,7 @@
     background: color-mix(in srgb, var(--primary-color) 18%, var(--tt-card));
     color: var(--primary-color);
     box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--primary-color) 35%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--primary-color) 32%, transparent);
-  }`;
-  var RUN_BTN_CSS = i`
+  }`,pi=L`
   .run-btn { position: relative; flex: none; box-sizing: border-box; width: 34px; height: 34px;
              border-radius: 50%; border: 0; padding: 0; cursor: pointer;
              display: grid; place-items: center; --mdc-icon-size: 18px;
@@ -3704,16 +220,13 @@
   .run-btn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   .on .run-btn, .run-btn.on { background-color: color-mix(in srgb, var(--primary-color) 20%, var(--tt-card));
                               box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary-color) 45%, transparent); }
-  @media (prefers-reduced-motion: reduce) { .run-btn { transition: none !important; } }`;
-  var HA_SW_CSS = i`
+  @media (prefers-reduced-motion: reduce) { .run-btn { transition: none !important; } }`,mi=L`
   ha-switch.ha-sw { flex: none; cursor: pointer; }
   ha-switch.ha-sw[disabled] { cursor: default; }
   input.ha-sw { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
-  input.ha-sw:disabled { cursor: default; }`;
-  var FOCUS_CSS = i`
+  input.ha-sw:disabled { cursor: default; }`,zt=L`
   [tabindex]:focus { outline: none; }
-  [tabindex]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
-  var HEAD_PEN_CSS = i`
+  [tabindex]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`,fi=L`
   .head .pen { position: relative; flex: none; border: 0; background: none; padding: 0; width: 28px; height: 28px;
                border-radius: 50%; cursor: pointer; display: grid; place-items: center;
                color: var(--primary-color); --mdc-icon-size: 18px;
@@ -3727,8 +240,7 @@
                     background: color-mix(in srgb, var(--primary-color) 14%, transparent); }
   .head .pen.done::before { inset: -8px -4px; border-radius: 18px; }
   .head .pen.done:hover { background: color-mix(in srgb, var(--primary-color) 22%, transparent); }
-  .head .pen.done:active { background: color-mix(in srgb, var(--primary-color) 28%, transparent); }`;
-  var SNAV_CSS = i`
+  .head .pen.done:active { background: color-mix(in srgb, var(--primary-color) 28%, transparent); }`,Es=L`
   .snav { display: none; align-items: center; gap: 4px; }
   @media (hover: hover) and (pointer: fine) {
     .snav:not([hidden]) { display: inline-flex; }
@@ -3741,14 +253,12 @@
   .sbtn:active:not(:disabled) { translate: 0 1px; box-shadow: 0 0 0 1px var(--divider-color), inset 0 1px 2px rgba(0, 0, 0, 0.2); }
   .sbtn:disabled { opacity: 0.32; cursor: default; box-shadow: 0 0 0 1px var(--divider-color); }
   .sbtn:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  @media (prefers-reduced-motion: reduce) { .sbtn { transition: none; } }`;
-  var CHIP_CSS = i`
+  @media (prefers-reduced-motion: reduce) { .sbtn { transition: none; } }`,Dt=L`
   .chip { flex: none; min-height: var(--chip-h, 34px); padding: var(--chip-pad, 5px 14px); border-radius: var(--chip-r, 17px);
           font: inherit; font-size: 13px; font-weight: var(--chip-w, 500); color: var(--primary-text-color);
           background: none; border: 1px solid var(--divider-color); cursor: pointer; }
   .chip[aria-pressed="true"] { color: var(--primary-color); border-color: var(--primary-color);
-                               background: var(--chip-on-bg, color-mix(in srgb, var(--primary-color) 10%, transparent)); }`;
-  var RANGE_SLIDER_CSS = i`
+                               background: var(--chip-on-bg, color-mix(in srgb, var(--primary-color) 10%, transparent)); }`,gi=L`
   .rng { position: relative; flex: 1; min-width: 0; height: 28px; display: flex; align-items: center;
          --thumb: 18px; --track-h: 6px; --frac: 0; }
   .rng.stepped { --track-h: 8px; }
@@ -3786,8 +296,7 @@
   .rng input[type="range"]:focus-visible { outline: none; }
   .rng input[type="range"]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
   .rng input[type="range"]:focus-visible::-moz-range-thumb { outline: 2px solid var(--primary-color); outline-offset: 2px; }
-  .rng input[type="range"]:disabled { cursor: default; }`;
-  var SLIDER_CSS = i`
+  .rng input[type="range"]:disabled { cursor: default; }`,Nt=L`
   input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 60px; height: var(--bar-h, 36px); margin: 0;
                         border-radius: var(--bar-r, 10px); background: transparent; cursor: pointer; touch-action: pan-y; -webkit-tap-highlight-color: transparent;
                         --pct: 0%; --fill: var(--light-rgb, var(--primary-color)); }
@@ -3807,16 +316,14 @@
   input[type="range"]::-moz-range-thumb { width: 4px; height: calc(var(--bar-h, 36px) * 0.46); border: none; border-radius: 2px;
     background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, 0 0 2px rgba(0, 0, 0, 0.3)); }
   input[type="range"]:focus { outline: none; }
-  input[type="range"]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`;
-  var THIN_SLIDER_CSS = i`
+  input[type="range"]:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }`,_i=L`
   input[type="range"]::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; }
   input[type="range"]::-moz-range-track { height: 8px; border-radius: 4px; }
   input[type="range"]::-moz-range-progress { height: 8px; border-radius: 4px; }
   input[type="range"]::-webkit-slider-thumb { width: var(--thumb-sz, 22px); height: var(--thumb-sz, 22px); margin-top: var(--thumb-mt, -7px); border-radius: 50%;
     background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }
   input[type="range"]::-moz-range-thumb { width: var(--thumb-sz, 22px); height: var(--thumb-sz, 22px); border: none; border-radius: 50%;
-    background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }`;
-  var TILE_CSS = i`
+    background: var(--thumb, #fff); box-shadow: var(--thumb-shadow, var(--thumb-shadow-def, 0 1px 5px rgba(0, 0, 0, 0.35))); }`,_n=L`
   .tl { box-sizing: border-box; min-width: 0; border-radius: 16px; cursor: pointer;
         background: var(--tt-card); box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
         user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
@@ -3835,8 +342,7 @@
   .name { min-width: 0; font-size: 15px; font-weight: 600; line-height: 19px; color: var(--primary-text-color);
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sub { min-width: 0; font-size: 12px; line-height: 14px; font-variant-numeric: tabular-nums;
-         color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
-  var STRIP_CSS = i`
+         color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`,Cs=L`
   .strip { position: relative; display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 1), var(--rh, 120px));
            grid-auto-columns: var(--cw, 108px); gap: 10px; overflow-x: auto; overflow-y: hidden; margin: 0 calc(-1 * var(--pad));
            padding: 6px var(--pad) 10px; scrollbar-width: none; overscroll-behavior-x: contain; user-select: none; -webkit-user-select: none; }
@@ -3859,8 +365,7 @@
   .handle svg { display: block; width: 16px; height: 16px; }
   .strip > .dragging .handle { cursor: grabbing; }
   .strip { -webkit-tap-highlight-color: transparent; }
-  ${SNAV_CSS}`;
-  var EDIT_ROW_BASE_CSS = i`
+  ${Es}`,Jr=L`
   .tl.edit { box-sizing: border-box; min-width: 0; border-radius: 16px; background: var(--tt-card);
              box-shadow: var(--tt-ring, var(--tt-rim)), var(--tt-raise);
              display: flex; align-items: center; gap: 10px; height: 56px; min-height: 56px; padding: 0 14px;
@@ -3868,20 +373,17 @@
   .tl.edit .room-ic { flex: none; --mdc-icon-size: 22px; width: 22px; height: 22px;
                       display: flex; align-items: center; justify-content: center; }
   .tl.edit .name { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; line-height: 19px;
-                   color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`;
-  var EDIT_ROW_HANDLE_CSS = i`
+                   color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }`,$a=L`
   .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
                  box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
   .handle { margin: 0 -10px 0 auto; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: 0;
             border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
             cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; }
   .handle svg { display: block; width: 20px; height: 20px; }
-  .tl.dragging .handle { cursor: grabbing; }`;
-  var EDIT_ROW_CSS = i`
-  ${EDIT_ROW_BASE_CSS}
-  ${EDIT_ROW_HANDLE_CSS}`;
-  var AUTO_EDIT_ROW_CSS = i`
-  ${EDIT_ROW_BASE_CSS}
+  .tl.dragging .handle { cursor: grabbing; }`,Ts=L`
+  ${Jr}
+  ${$a}`,Qr=L`
+  ${Jr}
   .auto-list .tl.dragging { position: relative; z-index: 2; cursor: grabbing; translate: 0 -2px;
                             box-shadow: var(--tt-rim), 0 10px 24px -6px rgba(0, 0, 0, 0.35); }
   .auto-list .handle { position: static; z-index: auto; left: auto; bottom: auto; opacity: 1;
@@ -3889,26 +391,7 @@
                        border-radius: 50%; background: none; color: var(--secondary-text-color); --mdc-icon-size: 22px;
                        cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent; }
   .auto-list .handle svg { display: block; width: 20px; height: 20px; }
-  .auto-list .tl.dragging .handle { cursor: grabbing; }`;
-
-  // frontend/src/scene-editor.ts
-  var pendingEditorOpen = null;
-  var NEW_TITLE_KEYS = {
-    dynamic: "editor_new_dynamic",
-    static: "editor_new_static",
-    smart: "editor_new_smart",
-    effect: "editor_new_effect",
-    saved: "editor_new_saved"
-  };
-  var ScenicZhaSceneEditor = class extends i4 {
-    static properties = {
-      scope: { state: true },
-      busy: { state: true }
-    };
-    static styles = [
-      CHIP_CSS,
-      RANGE_SLIDER_CSS,
-      i`
+  .auto-list .tl.dragging .handle { cursor: grabbing; }`;var It=null,Ra={dynamic:"editor_new_dynamic",static:"editor_new_static",smart:"editor_new_smart",effect:"editor_new_effect",saved:"editor_new_saved"},Ot=class extends G{static properties={scope:{state:!0},busy:{state:!0},_rev:{state:!0}};static styles=[Dt,gi,L`
       :host { display: block; }
       [hidden] { display: none !important; }
       .f { display: flex; flex-direction: column; gap: 12px; padding: 8px 24px 12px; }
@@ -3943,1247 +426,309 @@
                  background: transparent; color: var(--secondary-text-color); cursor: pointer; }
       .seg-btn[aria-checked="true"] { background: var(--card-background-color); color: var(--primary-text-color);
                                       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
+      .txt-btn { border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px;
+                 border-radius: 18px; cursor: pointer; color: var(--primary-color); }
       input:disabled { opacity: 0.6; cursor: default; }
       .presets .chip:disabled { opacity: 0.72; cursor: default; }
-    `
-    ];
-    hass;
-    zid;
-    scene;
-    back;
-    own;
-    mode;
-    isBuiltinEdit;
-    defaultName;
-    _zoneName;
-    _hasAnyOverride;
-    hasLights;
-    zoneLamps;
-    excludedLights;
-    selectEntityId;
-    hasColor;
-    ctMin;
-    ctMax;
-    hasCt;
-    lib;
-    _initialLib;
-    _initialSig;
-    onSheet;
-    isAlive;
-    previewed;
-    previewPromise;
-    tried;
-    timer;
-    buttons;
-    saveBtn;
-    resetBtn;
-    sheet;
-    _prepared;
-    selectedStop;
-    _savedOrDeleted;
-    _cancelledViaBtn;
-    kind;
-    f;
-    ct;
-    fx;
-    bases;
-    presetsByBase;
-    options;
-    sheetTitle;
-    saveLabel;
-    _formEl;
-    constructor() {
-      super();
-      this.scope = "zone";
-      this.busy = false;
-      this.zid = "";
-      this.scene = null;
-      this.back = null;
-      this.own = false;
-      this.mode = "new";
-      this.isBuiltinEdit = false;
-      this.defaultName = "";
-      this._zoneName = "";
-      this._hasAnyOverride = false;
-      this.hasLights = false;
-      this.zoneLamps = [];
-      this.excludedLights = /* @__PURE__ */ new Set();
-      this.selectEntityId = null;
-      this.hasColor = true;
-      this.ctMin = CT_MIN_KELVIN;
-      this.ctMax = CT_MAX_KELVIN;
-      this.hasCt = false;
-      this.lib = [];
-      this._initialLib = [];
-      this._initialSig = null;
-      this.onSheet = null;
-      this.isAlive = null;
-      this.previewed = false;
-      this.previewPromise = null;
-      this.tried = null;
-      this.timer = null;
-      this.buttons = [];
-      this.saveBtn = null;
-      this.resetBtn = null;
-      this.sheet = null;
-      this._prepared = false;
-      this.selectedStop = 0;
-      this._savedOrDeleted = false;
-      this._cancelledViaBtn = false;
-      this.kind = "dynamic";
-      this.f = {
-        name: "",
-        colours: [],
-        speed: DEFAULT_SPEED,
-        slots: [],
-        transition: DEFAULT_SMART_TRANSITION,
-        base: "candle",
-        bri: 100
-      };
-      this.ct = null;
-      this.fx = { white: false, kelvin: 2700, rgb: [255, 170, 90], xy: null };
-      this.bases = null;
-      this.presetsByBase = null;
-      this.options = [];
-      this.sheetTitle = "";
-      this.saveLabel = "Save";
-      this._formEl = null;
-    }
-    configure(hass, room, scene = null, kind = null, back = null, opts = {}) {
-      const zid = String(room.zone_id);
-      const zone = findZone(lastSetup, { zone_id: zid });
-      const own = Boolean(scene && (scene.source === "custom" || scene.kind === "saved"));
-      const mode = opts.mode || (scene ? "edit" : "new");
-      const isBuiltinEdit = Boolean(isBuiltinScene(scene) && (mode === "add" || mode === "edit"));
-      const defaultName = scene?.default_name || scene?.name || scene?.key || "";
-      const zoneName = scene?.name || scene?.key || "";
-      const scope = isBuiltinEdit && !scene?.customized && scene?.global_customized ? "global" : "zone";
-      const hasAnyOverride = Boolean(isBuiltinEdit && (scene?.customized || scene?.global_customized));
-      const rawLib = opts.library;
-      const initialLib = Array.isArray(rawLib) ? rawLib : Array.isArray(rawLib?.scenes) ? rawLib.scenes : [];
-      const zoneLamps = Array.isArray(zone?.lamps) ? zone.lamps : [];
-      const validIds = new Set(zoneLamps.map((l4) => l4.entity_id));
-      const rawExcluded = Array.isArray(scene?.excluded_lights) ? scene.excluded_lights.filter((id) => validIds.has(id)) : [];
-      this.hass = hass;
-      this.zid = zid;
-      this.scene = scene;
-      this.back = back;
-      this.own = own;
-      this.mode = mode;
-      this.isBuiltinEdit = isBuiltinEdit;
-      this.defaultName = defaultName;
-      this._zoneName = zoneName;
-      this.scope = scope;
-      this._hasAnyOverride = hasAnyOverride;
-      this.hasLights = Boolean(zoneLamps.length || zone?.light_entity_id);
-      this.zoneLamps = zoneLamps;
-      this.excludedLights = new Set(rawExcluded.length < zoneLamps.length ? rawExcluded : []);
-      this.selectEntityId = zone?.select_entity_id || null;
-      this.hasColor = zone ? Boolean(zone.has_color) : true;
-      this.ctMin = zone?.ct_min_kelvin ?? CT_MIN_KELVIN;
-      this.ctMax = zone?.ct_max_kelvin ?? CT_MAX_KELVIN;
-      this.hasCt = zone?.ct_min_kelvin != null && zone?.ct_max_kelvin != null;
-      this.lib = initialLib;
-      this._initialLib = initialLib;
-      this._initialSig = null;
-      this.onSheet = opts.onSheet || null;
-      this.isAlive = opts.isAlive || null;
-      this.busy = false;
-      this.previewed = false;
-      this.previewPromise = null;
-      this.tried = null;
-      this.timer = null;
-      this.selectedStop = 0;
-      this._savedOrDeleted = false;
-      this._cancelledViaBtn = false;
-      const stops = scene ? paletteStopsFromScene(scene) : [];
-      const resolvedKind = !scene ? kind ?? "dynamic" : scene.kind === "effect" ? "effect" : scene.kind === "saved" || scene.kind === "smart" ? scene.kind : scene.kind === "standard" || stops.length <= 1 ? "static" : "dynamic";
-      this.kind = resolvedKind;
-      const name = scene?.name || scene?.key || "";
-      this.f = {
-        name,
-        colours: [],
-        speed: DEFAULT_SPEED,
-        slots: [],
-        transition: DEFAULT_SMART_TRANSITION,
-        base: "candle",
-        bri: 100
-      };
-      this.sheetTitle = mode === "new" ? t3(NEW_TITLE_KEYS[resolvedKind], hass) : mode === "add" ? t3("editor_add_name", hass, { name }) : t3("editor_change_name", hass, { name });
-      this.saveLabel = mode === "add" ? t3("common_add", hass) : t3("common_save", hass);
-      if (this.kind === "static" || this.kind === "dynamic") {
-        this.f.colours = scene ? stops.slice(0, this.kind === "static" ? 1 : 9) : this.kind === "static" ? [defaultStaticColour()] : defaultDynamicStops();
-        const sceneSpeed = scene && "speed" in scene ? scene.speed : void 0;
-        this.f.speed = typeof sceneSpeed === "number" ? Math.min(1, Math.max(0, sceneSpeed)) : DEFAULT_SPEED;
-        this.ct = colorTempFromScene(scene);
-        if (!scene && this.kind === "static" && !this.hasColor && this.hasCt) {
-          const k2 = Math.min(this.ctMax, Math.max(this.ctMin, 2700));
-          this.ct = { kelvin: k2, brightness: 75 };
-          this.f.colours[0] = { rgb: kelvinToRgb(k2) ?? [255, 178, 94], brightness: 75 };
-        }
-      }
-      if (this.kind === "smart") {
-        this.f.slots = scene ? smartSlotsFromScene(scene) : defaultSmartSlots();
-        const transition = scene && "transition" in scene ? scene.transition : void 0;
-        this.f.transition = typeof transition === "number" ? Math.max(0, Math.min(1800, Math.round(transition))) : DEFAULT_SMART_TRANSITION;
-      }
-      if (this.kind === "effect" && initialLib.length) this._initEffect();
-      this._initialSig = this._stateSignature();
-    }
-    bindFooter({ buttons, saveBtn, resetBtn = null }) {
-      this.buttons = buttons;
-      this.saveBtn = saveBtn;
-      this.resetBtn = resetBtn;
-      this.sync();
-    }
-    async prepare() {
-      if (this._prepared) return false;
-      this._prepared = true;
-      const token = pendingEditorOpen = {};
-      const { kind } = this;
-      if (kind === "smart" || kind === "effect") {
-        if (!this._initialLib.length) {
-          try {
-            const res = await this.hass.callWS({ type: `${DOMAIN}/library`, zone_id: this.zid });
-            if (pendingEditorOpen !== token) return false;
-            this.lib = res?.scenes ?? [];
-          } catch (err) {
-            if (pendingEditorOpen === token) {
-              pendingEditorOpen = null;
-              toast(errorText(err, this.hass));
-            }
-            return false;
-          }
-        }
-      }
-      if (pendingEditorOpen !== token) return false;
-      pendingEditorOpen = null;
-      if (this.isAlive && !this.isAlive()) return false;
-      if (kind === "smart") {
-        const byKey = /* @__PURE__ */ new Map();
-        for (const sc of [...this.lib, ...shared.data?.zone_scenes?.[this.zid] ?? []]) {
-          if ((sc.kind === "standard" || sc.kind === "palette") && !byKey.has(sc.key)) byKey.set(sc.key, sc);
-        }
-        this.options = [...byKey.values()].map((sc) => [sc.key, sc.name || sc.key]);
-      }
-      if (kind === "effect") this._initEffect();
-      this._initialSig = this._stateSignature();
-      return true;
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      if (this.timer !== null) {
-        clearTimeout(this.timer);
-        this.timer = null;
-      }
-    }
-    render() {
-      return b2`<div class="f"></div>`;
-    }
-    firstUpdated() {
-      this._formEl = this.renderRoot.querySelector(".f");
-      this.renderForm();
-    }
-    updated(_changed) {
-      this.sync();
-    }
-    _excludedLightsPayload() {
-      if (this.zoneLamps.length <= 1 || this.isBuiltinEdit && this.scope === "global") return {};
-      return { excluded_lights: [...this.excludedLights].sort() };
-    }
-    _stateSignature() {
-      const { kind, f: f3 } = this;
-      const excluded = [...this.excludedLights].sort();
-      if (kind === "static" || kind === "dynamic") {
-        return JSON.stringify({ name: f3.name.trim(), colours: f3.colours, speed: f3.speed, ct: this.ct, excluded });
-      }
-      if (kind === "effect") {
-        return JSON.stringify({ name: f3.name.trim(), base: f3.base, bri: f3.bri, speed: f3.speed, fx: this.fx, excluded });
-      }
-      if (kind === "smart") {
-        return JSON.stringify({ name: f3.name.trim(), slots: f3.slots, transition: f3.transition, excluded });
-      }
-      return JSON.stringify({ name: f3.name.trim(), excluded });
-    }
-    _isDirty() {
-      return this._initialSig != null && this._stateSignature() !== this._initialSig;
-    }
-    _initEffect() {
-      const { f: f3, scene: s4 } = this;
-      const effectPresets = s4?.kind === "effect" && Array.isArray(s4.presets) ? s4.presets : [];
-      const sourceList = [...this.lib, ...effectPresets];
-      const { basesByKey, presetsByBase } = indexLibraryEffects(sourceList);
-      this.bases = basesByKey;
-      this.presetsByBase = presetsByBase;
-      const baseFromScene = s4?.kind === "effect" ? s4.base : void 0;
-      f3.base = baseFromScene || ([...basesByKey.keys()][0] ?? "candle");
-      f3.bri = 100;
-      this._applyEffectSource(s4 ?? basesByKey.get(f3.base) ?? null);
-      const sceneSpeed = s4?.kind === "effect" && typeof s4.speed === "number" ? s4.speed : void 0;
-      f3.speed = typeof sceneSpeed === "number" ? Math.min(1, Math.max(0, sceneSpeed)) : this.range().def;
-    }
-    _applyEffectSource(src, fallbackRgb = [255, 170, 90]) {
-      const { f: f3 } = this;
-      const ct = colorTempFromScene(src ?? null);
-      const rgb = src ? sceneRgbColors(src)[0] : void 0;
-      const xy = src && "xy_colors" in src ? src.xy_colors?.[0] : void 0;
-      const bri = src ? Number(sceneBrightness(src)[0]) : Number.NaN;
-      const ctOnlyCandleDefault = !this.hasColor && this.hasCt && !ct && f3.base === "candle";
-      const useWhite = !ctOnlyCandleDefault && (Boolean(ct) || !this.hasColor && this.hasCt);
-      const fallbackKelvin = f3.base === "candle" ? 2e3 : 2700;
-      const kelvin = ct ? Math.min(this.ctMax, Math.max(this.ctMin, Math.round(ct.kelvin))) : Math.min(this.ctMax, Math.max(this.ctMin, fallbackKelvin));
-      const nextRgb = ctOnlyCandleDefault ? null : Array.isArray(rgb) && rgb.length >= 3 ? [
-        Math.max(0, Math.min(255, Math.round(Number(rgb[0]) || 0))),
-        Math.max(0, Math.min(255, Math.round(Number(rgb[1]) || 0))),
-        Math.max(0, Math.min(255, Math.round(Number(rgb[2]) || 0)))
-      ] : useWhite ? kelvinToRgb(kelvin) ?? [...fallbackRgb] : [...fallbackRgb];
-      const baseXy = this.bases?.get(f3.base)?.xy_colors?.[0];
-      const defaultXy = Array.isArray(xy) && xy.length === 2 ? [xy[0], xy[1]] : Array.isArray(baseXy) && baseXy.length === 2 ? [baseXy[0], baseXy[1]] : null;
-      this.fx = {
-        white: useWhite,
-        kelvin,
-        rgb: useWhite && ct ? kelvinToRgb(kelvin) ?? nextRgb : nextRgb,
-        xy: ctOnlyCandleDefault ? defaultXy : !useWhite && Array.isArray(xy) && xy.length === 2 ? [xy[0], xy[1]] : null
-      };
-      if (Number.isFinite(bri) && bri >= 1) f3.bri = Math.min(100, Math.round(bri));
-    }
-    _isPresetActive(p4) {
-      return isEffectPresetActive(p4, this.fx, { hasColor: this.hasColor, base: this.f.base });
-    }
-    range() {
-      const fallback = this.scene?.kind === "effect" ? this.scene : null;
-      return effectSpeedRange(this.bases?.get(this.f.base) ?? fallback);
-    }
-    colourPayload() {
-      return effectColourPayload(this.fx);
-    }
-    previewMessage() {
-      const { kind, f: f3, zid } = this;
-      if (kind === "static" || kind === "dynamic") {
-        return {
-          type: `${DOMAIN}/preview_palette`,
-          zone_id: zid,
-          colors: f3.colours.map(cloneColourStop),
-          color_temperature: cloneColorTemp(this.ct),
-          ...this._excludedLightsPayload()
-        };
-      }
-      if (kind === "effect") {
-        return {
-          type: `${DOMAIN}/preview_effect`,
-          zone_id: zid,
-          base: f3.base,
-          brightness: f3.bri,
-          speed: f3.speed,
-          ...this.colourPayload(),
-          ...this._excludedLightsPayload()
-        };
-      }
-      return null;
-    }
-    queuePreview() {
-      const msg = this.hasLights ? this.previewMessage() : null;
-      if (!msg) return;
-      const key = JSON.stringify(msg);
-      if (key === this.tried) return;
-      if (this.timer !== null) clearTimeout(this.timer);
-      this.timer = setTimeout(() => {
-        this.timer = null;
-        this.tried = key;
-        this.previewed = true;
-        const p4 = Promise.resolve(this.hass.callWS(msg)).catch((err) => toast(errorText(err, this.hass))).finally(() => {
-          if (this.previewPromise === p4) this.previewPromise = null;
-        });
-        this.previewPromise = p4;
-      }, 300);
-    }
-    async endPreview(restore) {
-      if (this.timer !== null) {
-        clearTimeout(this.timer);
-        this.timer = null;
-      }
-      const pending = this.previewPromise;
-      this.previewPromise = null;
-      if (pending) await pending;
-      if (!this.previewed) return;
-      this.previewed = false;
-      await Promise.resolve(this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore })).catch(
-        (err) => toast(errorText(err, this.hass))
-      );
-    }
-    sync() {
-      for (const b3 of this.buttons) b3.disabled = this.busy;
-      if (this.saveBtn) {
-        this.saveBtn.disabled = this.busy || this.scope !== "global" && !this.f.name.trim();
-      }
-      if (this.resetBtn) {
-        const canReset = this.scope === "global" ? Boolean(this.scene?.global_customized) : Boolean(this.scene?.customized);
-        this.resetBtn.hidden = !canReset;
-        this.resetBtn.textContent = t3(this.scope === "global" ? "editor_reset_to_builtin" : "common_reset", this.hass);
-      }
-    }
-    renderForm() {
-      if (!this._formEl) return;
-      const { f: f3, kind } = this;
-      const row = (label, ...kids) => mk("label", { className: "r" }, mk("span", { textContent: label }), ...kids);
-      const whiteRow = (initialK, onChange) => {
-        const clampedK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(initialK ?? 2700)));
-        const readout = mk("span", { className: "val-lbl", textContent: `${clampedK} K` });
-        const { wrap } = makeRangeSlider({
-          min: this.ctMin,
-          max: this.ctMax,
-          step: 100,
-          value: clampedK,
-          ariaLabel: t3("editor_white_temp", this.hass),
-          onInput: (k2) => {
-            onChange(k2);
-            readout.textContent = `${k2} K`;
-            this.queuePreview();
-          }
-        });
-        return row(t3("editor_white", this.hass), wrap, readout);
-      };
-      const select = (items, value, onchange, className = "") => mk(
-        "select",
-        {
-          className,
-          onchange: (e5) => onchange(e5.target.value)
-        },
-        ...items.map(([v2, label]) => mk("option", { value: v2, textContent: label, selected: v2 === value }))
-      );
-      const isGlobal = this.isBuiltinEdit && this.scope === "global";
-      const rows = [
-        row(
-          t3("editor_name", this.hass),
-          mk("input", {
-            className: "grow",
-            value: isGlobal ? this.defaultName : f3.name,
-            maxLength: 50,
-            autocomplete: "off",
-            disabled: isGlobal,
-            title: isGlobal ? t3("editor_builtin_name_hint", this.hass) : "",
-            oninput: (e5) => {
-              f3.name = e5.target.value;
-              if (this.saveBtn) {
-                this.saveBtn.disabled = this.busy || this.scope !== "global" && !f3.name.trim();
-              }
-            }
-          })
-        )
-      ];
-      if (this.zoneLamps.length > 1 && !isGlobal) {
-        const includedCount = this.zoneLamps.filter((l4) => !this.excludedLights.has(l4.entity_id)).length;
-        const chips = this.zoneLamps.map((lamp) => {
-          const included = !this.excludedLights.has(lamp.entity_id);
-          const chip = chipButton(
-            lamp.name || lamp.entity_id,
-            () => {
-              if (included) {
-                if (includedCount <= 1) return;
-                this.excludedLights.add(lamp.entity_id);
-              } else {
-                this.excludedLights.delete(lamp.entity_id);
-              }
-              this.renderForm();
-              this.queuePreview();
-            },
-            { pressed: included }
-          );
-          if (included && includedCount <= 1) chip.disabled = true;
-          return chip;
-        });
-        rows.push(
-          mk("div", { className: "r" }, mk("span", { textContent: t3("editor_lights", this.hass) }), mk("div", { className: "presets" }, ...chips))
-        );
-      }
-      if (this.isBuiltinEdit) {
-        const scopeOptions = [
-          ["zone", t3("editor_this_room", this.hass)],
-          ["global", t3("editor_all_rooms", this.hass)]
-        ];
-        const appliesToLabel = t3("editor_applies_to", this.hass);
-        const seg = mk(
-          "div",
-          { className: "seg", role: "radiogroup", ariaLabel: appliesToLabel },
-          ...scopeOptions.map(([val, label]) => {
-            const btn = mk("button", {
-              type: "button",
-              className: "seg-btn",
-              role: "radio",
-              textContent: label,
-              onclick: () => {
-                if (this.scope === val) return;
-                if (val === "global") {
-                  this._zoneName = this.f.name;
-                  this.f.name = this.defaultName;
-                } else {
-                  this.f.name = this._zoneName;
-                }
-                this.scope = val;
-                this.renderForm();
-                this.queuePreview();
-              }
-            });
-            btn.setAttribute("aria-checked", String(this.scope === val));
-            return btn;
-          })
-        );
-        seg.setAttribute("aria-label", appliesToLabel);
-        rows.unshift(mk("div", { className: "r" }, mk("span", { textContent: appliesToLabel }), seg));
-      }
-      if (kind === "static" || kind === "dynamic") {
-        const showColor = kind === "dynamic" || this.hasColor;
-        if (kind === "dynamic") {
-          this.selectedStop = Math.max(0, Math.min(f3.colours.length - 1, this.selectedStop || 0));
-        }
-        let dynBriSub = null;
-        let dynBriInput = null;
-        let dynBriSync = null;
-        let dynBriReadout = null;
-        let stopWraps = [];
-        const syncSelectedStop = (idx) => {
-          this.selectedStop = Math.max(0, Math.min(f3.colours.length - 1, idx));
-          stopWraps.forEach((w2, j2) => w2.setAttribute("data-active", String(j2 === this.selectedStop)));
-          const stop = f3.colours[this.selectedStop];
-          if (dynBriSub) dynBriSub.textContent = t3("editor_colour_n", this.hass, { n: this.selectedStop + 1 });
-          if (dynBriInput) {
-            dynBriInput.value = String(stop.brightness);
-            dynBriInput.setAttribute("aria-label", t3("editor_brightness_of_colour", this.hass, { n: this.selectedStop + 1 }));
-          }
-          dynBriSync?.(stop.brightness);
-          if (dynBriReadout) dynBriReadout.textContent = `${stop.brightness}%`;
-        };
-        const colorInputs = showColor ? f3.colours.map((c4, i7) => {
-          const label = t3("editor_colour_n", this.hass, { n: i7 + 1 });
-          const inp = mk("input", {
-            type: "color",
-            value: hex(c4.rgb),
-            ariaLabel: label,
-            onfocus: () => {
-              if (kind === "dynamic" && this.selectedStop !== i7) syncSelectedStop(i7);
-            },
-            oninput: (e5) => {
-              c4.rgb = rgbOf(e5.target.value);
-              delete c4.xy;
-              this.ct = null;
-              if (kind === "dynamic" && this.selectedStop !== i7) syncSelectedStop(i7);
-              this.queuePreview();
-            }
-          });
-          inp.setAttribute("aria-label", label);
-          return inp;
-        }) : [];
-        if (showColor) {
-          if (kind === "dynamic") {
-            stopWraps = colorInputs.map((inp, i7) => {
-              const wrap = mk("span", { className: "stop-wrap" }, inp);
-              wrap.setAttribute("data-active", String(i7 === this.selectedStop));
-              wrap.addEventListener("click", () => {
-                if (this.selectedStop !== i7) syncSelectedStop(i7);
-              });
-              return wrap;
-            });
-            const removeStopAria = t3("editor_remove_selected_colour_stop", this.hass);
-            const minusBtn = mk("button", {
-              type: "button",
-              className: "stop-btn",
-              textContent: "−",
-              title: t3("editor_remove_selected_stop", this.hass),
-              ariaLabel: removeStopAria,
-              disabled: f3.colours.length <= 1,
-              onclick: () => {
-                if (f3.colours.length <= 1) return;
-                f3.colours.splice(this.selectedStop, 1);
-                this.selectedStop = Math.max(0, Math.min(f3.colours.length - 1, this.selectedStop));
-                this.ct = null;
-                this.renderForm();
-                this.queuePreview();
-              }
-            });
-            minusBtn.setAttribute("aria-label", removeStopAria);
-            const addStopLabel = t3("editor_add_colour_stop", this.hass);
-            const plusBtn = mk("button", {
-              type: "button",
-              className: "stop-btn",
-              textContent: "+",
-              title: addStopLabel,
-              ariaLabel: addStopLabel,
-              disabled: f3.colours.length >= 9,
-              onclick: () => {
-                if (f3.colours.length >= 9) return;
-                const ref = f3.colours[this.selectedStop] || defaultStaticColour();
-                f3.colours.push({ rgb: shiftHue(ref.rgb, 36), brightness: ref.brightness });
-                this.selectedStop = f3.colours.length - 1;
-                this.ct = null;
-                this.renderForm();
-                this.queuePreview();
-              }
-            });
-            plusBtn.setAttribute("aria-label", addStopLabel);
-            rows.push(
-              mk(
-                "div",
-                { className: "r" },
-                mk("span", { textContent: t3(f3.colours.length > 1 ? "editor_colours" : "editor_colour", this.hass) }),
-                mk("div", { className: "stops" }, ...stopWraps, minusBtn, plusBtn)
-              )
-            );
-          } else {
-            rows.push(row(t3("editor_colour", this.hass), ...colorInputs));
-          }
-        }
-        if (kind === "static") {
-          const briReadout = mk("span", { className: "val-lbl", textContent: `${f3.colours[0].brightness}%` });
-          const { wrap } = makeRangeSlider({
-            min: 1,
-            max: 100,
-            step: 1,
-            value: f3.colours[0].brightness,
-            ariaLabel: t3("editor_brightness", this.hass),
-            onInput: (v2) => {
-              f3.colours[0].brightness = v2;
-              if (this.ct) this.ct = { kelvin: this.ct.kelvin, brightness: v2 };
-              briReadout.textContent = `${v2}%`;
-              this.queuePreview();
-            }
-          });
-          rows.push(row(t3("editor_brightness", this.hass), wrap, briReadout));
-        } else {
-          const stop = f3.colours[this.selectedStop];
-          let dynBriLabel;
-          if (f3.colours.length > 1) {
-            dynBriSub = mk("span", { className: "r-sub", textContent: t3("editor_colour_n", this.hass, { n: this.selectedStop + 1 }) });
-            dynBriLabel = mk("span", { className: "r-lbl" }, mk("span", { textContent: t3("editor_brightness", this.hass) }), dynBriSub);
-          } else {
-            dynBriLabel = mk("span", { textContent: t3("editor_brightness", this.hass) });
-          }
-          const readoutEl = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
-          dynBriReadout = readoutEl;
-          const {
-            wrap: briWrap,
-            input: briInput,
-            sync: briSync
-          } = makeRangeSlider({
-            min: 1,
-            max: 100,
-            step: 1,
-            value: stop.brightness,
-            ariaLabel: t3("editor_brightness_of_colour", this.hass, { n: this.selectedStop + 1 }),
-            onInput: (v2) => {
-              const cur = f3.colours[this.selectedStop];
-              cur.brightness = v2;
-              readoutEl.textContent = `${v2}%`;
-              this.queuePreview();
-            }
-          });
-          dynBriInput = briInput;
-          dynBriSync = briSync;
-          rows.push(mk("label", { className: "r" }, dynBriLabel, briWrap, readoutEl));
-          const stepCount = DYNAMIC_SPEED_STEPS.length;
-          const initialStep = nearestDynamicSpeedStep(f3.speed);
-          const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${stepCount}` });
-          const { wrap } = makeRangeSlider({
-            min: 1,
-            max: stepCount,
-            step: 1,
-            value: initialStep,
-            ariaLabel: t3("editor_speed", this.hass),
-            ticks: stepCount,
-            onInput: (v2) => {
-              f3.speed = dynamicSpeedFromStep(v2);
-              speedReadout.textContent = `${v2} / ${stepCount}`;
-            }
-          });
-          rows.push(row(t3("editor_speed", this.hass), wrap, speedReadout));
-        }
-        if (kind === "static" && this.hasCt) {
-          rows.push(
-            whiteRow(this.ct?.kelvin, (k2) => {
-              this.ct = { kelvin: k2, brightness: f3.colours[0].brightness };
-              f3.colours[0].rgb = kelvinToRgb(k2) ?? f3.colours[0].rgb;
-              delete f3.colours[0].xy;
-              if (colorInputs[0]) colorInputs[0].value = hex(f3.colours[0].rgb);
-            })
-          );
-        }
-      }
-      if (kind === "effect") {
-        const fx = this.fx;
-        if (!this.scene || this.scene.source === "custom") {
-          const baseItems = this.bases ? [...this.bases].map(([base, sc]) => [base, sc.name || base]) : [];
-          rows.push(
-            row(
-              t3("editor_effect", this.hass),
-              select(
-                baseItems,
-                f3.base,
-                (base) => {
-                  f3.base = base;
-                  f3.speed = this.range().def;
-                  if (!this.scene) {
-                    f3.bri = 100;
-                    this._applyEffectSource(this.bases?.get(f3.base));
-                  }
-                  this.renderForm();
-                  this.queuePreview();
-                },
-                "grow"
-              )
-            )
-          );
-        }
-        const presets = filterEffectPresets(this.presetsByBase?.get(f3.base), f3.base, this.hasColor);
-        const presetButtons = presets.map(
-          (p4) => chipButton(
-            p4.chip_name || p4.name || t3("common_default", this.hass),
-            () => {
-              this._applyEffectSource(p4, this.fx.rgb ?? void 0);
-              this.renderForm();
-              this.queuePreview();
-            },
-            { pressed: this._isPresetActive(p4) }
-          )
-        );
-        if (presetButtons.length) {
-          rows.push(
-            mk("div", { className: "r" }, mk("span", { textContent: t3("editor_presets", this.hass) }), mk("div", { className: "presets" }, ...presetButtons))
-          );
-        }
-        const syncPresetActive = () => {
-          presetButtons.forEach((btn, i7) => btn.setAttribute("aria-pressed", String(this._isPresetActive(presets[i7]))));
-        };
-        let colorInput = null;
-        if (this.hasColor) {
-          const initialRgb = (fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb) ?? [255, 170, 90];
-          const colourLabel = t3("editor_colour", this.hass);
-          colorInput = mk("input", {
-            type: "color",
-            value: hex(initialRgb),
-            ariaLabel: colourLabel,
-            oninput: (e5) => {
-              Object.assign(fx, { white: false, xy: null, rgb: rgbOf(e5.target.value) });
-              syncPresetActive();
-              this.queuePreview();
-            }
-          });
-          colorInput.setAttribute("aria-label", colourLabel);
-          rows.push(row(colourLabel, colorInput));
-        }
-        if (this.hasCt) {
-          rows.push(
-            whiteRow(fx.kelvin, (k2) => {
-              Object.assign(fx, { white: true, kelvin: k2, xy: null, rgb: kelvinToRgb(k2) ?? fx.rgb });
-              if (colorInput && fx.rgb) colorInput.value = hex(fx.rgb);
-              syncPresetActive();
-            })
-          );
-        }
-        const briReadout = mk("span", { className: "val-lbl", textContent: `${f3.bri}%` });
-        const { wrap: briWrap } = makeRangeSlider({
-          min: 1,
-          max: 100,
-          step: 1,
-          value: f3.bri,
-          ariaLabel: t3("editor_brightness", this.hass),
-          onInput: (v2) => {
-            f3.bri = v2;
-            briReadout.textContent = `${v2}%`;
-            this.queuePreview();
-          }
-        });
-        rows.push(row(t3("editor_brightness", this.hass), briWrap, briReadout));
-        const range = this.range();
-        const initialStep = nearestEffectSpeedStep(f3.speed, range);
-        const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${EFFECT_SPEED_STEPS}` });
-        const { wrap } = makeRangeSlider({
-          min: 1,
-          max: EFFECT_SPEED_STEPS,
-          step: 1,
-          value: initialStep,
-          ariaLabel: t3("editor_speed", this.hass),
-          ticks: EFFECT_SPEED_STEPS,
-          onInput: (step) => {
-            f3.speed = effectSpeedFromStep(step, range);
-            speedReadout.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
-            this.queuePreview();
-          }
-        });
-        rows.push(row(t3("editor_speed", this.hass), wrap, speedReadout));
-      }
-      if (kind === "saved" && this.scene) {
-        const savedScene = this.scene;
-        rows.push(
-          mk(
-            "div",
-            {},
-            textButton(t3("editor_update_current_lights", this.hass), () => {
-              void this.send({
-                type: `${DOMAIN}/save_captured_scene`,
-                zone_id: this.zid,
-                scene_key: savedScene.key,
-                name: f3.name.trim() || savedScene.name,
-                replace: true,
-                ...this._excludedLightsPayload()
-              });
-            })
-          )
-        );
-      }
-      if (kind === "smart") this._renderSlots(rows, select);
-      this._formEl.replaceChildren(...rows);
-      this.sync();
-    }
-    _preparedSlots() {
-      const { f: f3 } = this;
-      const slots = sortSmartSlots(f3.slots.map(normalizeSmartSlot));
-      const gap = smartFixedMinGapSeconds(slots);
-      return { slots, transition: gap == null ? f3.transition : Math.min(f3.transition, Math.max(0, gap - 1)) };
-    }
-    _renderSlots(rows, select) {
-      const { slots } = this.f;
-      sortSmartSlots(slots);
-      const fmtTransition = (sec) => {
-        if (sec <= 0) return t3("editor_instant", this.hass);
-        if (sec < 60) return t3("editor_sec", this.hass, { n: sec });
-        const m3 = sec / 60;
-        return t3("editor_min", this.hass, { n: Number.isInteger(m3) ? m3 : m3.toFixed(1) });
-      };
-      const computeMax = () => {
-        const gap = smartFixedMinGapSeconds(slots);
-        return gap == null ? 1800 : Math.min(1800, Math.max(0, gap - 1));
-      };
-      let maxSec = computeMax();
-      this.f.transition = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
-      const tReadout = mk("span", { className: "val-lbl", textContent: fmtTransition(this.f.transition) });
-      const {
-        wrap: tWrap,
-        input: tSlider,
-        sync: tSync
-      } = makeRangeSlider({
-        min: 0,
-        max: maxSec,
-        step: maxSec >= 60 ? 5 : 1,
-        value: this.f.transition,
-        ariaLabel: t3("editor_transition_duration", this.hass),
-        disabled: maxSec === 0,
-        onInput: (raw) => {
-          const v2 = Math.max(0, Math.min(maxSec, Math.round(raw || 0)));
-          this.f.transition = v2;
-          tReadout.textContent = fmtTransition(v2);
-        }
-      });
-      const syncTransitionBounds = () => {
-        maxSec = computeMax();
-        this.f.transition = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
-        tSlider.max = String(maxSec);
-        tSlider.step = String(maxSec >= 60 ? 5 : 1);
-        tSlider.disabled = maxSec === 0;
-        tSlider.value = String(this.f.transition);
-        tSync(this.f.transition, 0, maxSec, maxSec === 0);
-        tReadout.textContent = fmtTransition(this.f.transition);
-      };
-      rows.push(mk("label", { className: "r" }, mk("span", { textContent: t3("editor_transition", this.hass) }), tWrap, tReadout));
-      rows.push(mk("div", { className: "r" }, mk("span", { textContent: t3("editor_times", this.hass) })));
-      const slotsWrap = mk("div", { className: "slots" });
-      const rowEntries = [];
-      const syncSlotOrder = (syncDom = false, movedEl = null) => {
-        sortSmartSlots(slots);
-        rowEntries.sort((a3, b3) => slots.indexOf(a3.slot) - slots.indexOf(b3.slot));
-        if (syncDom && slotsWrap.insertBefore) {
-          const place = (idx) => {
-            const { el } = rowEntries[idx];
-            const expectedNext = rowEntries[idx + 1]?.el ?? null;
-            if (el.nextSibling !== expectedNext) slotsWrap.insertBefore(el, expectedNext);
-          };
-          if (movedEl) {
-            const movedIdx = rowEntries.findIndex((r5) => r5.el === movedEl);
-            if (movedIdx >= 0) place(movedIdx);
-          }
-          for (let i7 = rowEntries.length - 1; i7 >= 0; i7--) place(i7);
-          for (const { el } of rowEntries) {
-            if (el.style) el.style.order = "";
-          }
-        } else {
-          rowEntries.forEach(({ el }, idx) => {
-            if (el.style) el.style.order = String(idx);
-          });
-        }
-      };
-      slots.forEach((slot) => {
-        const items = this.options.some(([key]) => key === slot.scene_key) ? this.options : [...this.options, [slot.scene_key, slot.scene_key]];
-        const when = select(
-          [
-            ["time", t3("editor_clock", this.hass)],
-            ["sunrise", t3("editor_sunrise", this.hass)],
-            ["sunset", t3("editor_sunset", this.hass)]
-          ],
-          slot.kind,
-          (nextKind) => {
-            const idx = slots.indexOf(slot);
-            if (idx < 0) return;
-            const base = {
-              ...slot.kind === "time" ? { hour: slot.hour, minute: slot.minute } : { offset_minutes: slot.offset_minutes },
-              hour: slot.kind === "time" ? slot.hour : 12,
-              scene_key: slot.scene_key,
-              kind: nextKind
-            };
-            slots[idx] = normalizeSmartSlot(base);
-            this.renderForm();
-          }
-        );
-        const onTime = (e5) => {
-          if (slot.kind !== "time") return;
-          const t6 = parseSlotTime(e5.target.value);
-          if (t6 && (t6.hour !== slot.hour || t6.minute !== slot.minute)) {
-            slot.hour = t6.hour;
-            slot.minute = t6.minute;
-            syncTransitionBounds();
-            syncSlotOrder();
-          }
-        };
-        const commitOffset = (e5) => {
-          if (slot.kind === "time") return;
-          const inputEl = e5.target;
-          const raw = String(inputEl.value ?? "").trim();
-          const num = raw === "" ? 0 : Number(raw);
-          const next = Number.isFinite(num) ? Math.max(-720, Math.min(720, Math.trunc(num))) : slot.offset_minutes;
-          inputEl.value = String(next);
-          if (next !== slot.offset_minutes) {
-            slot.offset_minutes = next;
-            syncSlotOrder();
-          }
-        };
-        const timeLabel = t3("editor_time", this.hass);
-        const offsetLabel = t3("editor_offset_minutes", this.hass);
-        const at = slot.kind === "time" ? [
-          (() => {
-            const inp = mk("input", {
-              type: "time",
-              value: formatSlotTime(slot.hour, slot.minute),
-              ariaLabel: timeLabel,
-              oninput: onTime,
-              onchange: onTime,
-              onblur: (e5) => {
-                const inputEl = e5.target;
-                if (!parseSlotTime(inputEl.value)) inputEl.value = formatSlotTime(slot.hour, slot.minute);
-              }
-            });
-            inp.setAttribute("aria-label", timeLabel);
-            return inp;
-          })()
-        ] : [
-          (() => {
-            const inp = mk("input", {
-              type: "number",
-              step: "5",
-              min: "-720",
-              max: "720",
-              value: String(slot.offset_minutes),
-              ariaLabel: offsetLabel,
-              oninput: (e5) => {
-                const raw = String(e5.target.value ?? "").trim();
-                if (raw === "") return;
-                const num = Number(raw);
-                if (!Number.isFinite(num)) return;
-                const next = Math.max(-720, Math.min(720, Math.trunc(num)));
-                if (next !== slot.offset_minutes) {
-                  slot.offset_minutes = next;
-                  syncSlotOrder();
-                }
-              },
-              onchange: commitOffset,
-              onblur: commitOffset
-            });
-            inp.setAttribute("aria-label", offsetLabel);
-            return inp;
-          })(),
-          mk("span", { textContent: t3("editor_min_unit", this.hass) })
-        ];
-        const removeTimeLabel = t3("editor_remove_time", this.hass);
-        const removeBtn = slots.length > 2 ? [
-          (() => {
-            const btn = mk("button", {
-              type: "button",
-              title: removeTimeLabel,
-              ariaLabel: removeTimeLabel,
-              innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`,
-              onclick: () => {
-                const idx = slots.indexOf(slot);
-                if (idx >= 0) slots.splice(idx, 1);
-                this.renderForm();
-              }
-            });
-            btn.setAttribute("aria-label", removeTimeLabel);
-            return btn;
-          })()
-        ] : [];
-        const rowEl = mk(
-          "div",
-          { className: "slot" },
-          when,
-          ...at,
-          select(items, slot.scene_key, (key) => {
-            slot.scene_key = key;
-          }, "sc"),
-          ...removeBtn
-        );
-        rowEl.addEventListener("focusout", (e5) => {
-          const related = e5.relatedTarget;
-          if (!related || rowEl.contains?.(related)) return;
-          syncSlotOrder(true, rowEl);
-        });
-        rowEntries.push({ slot, el: rowEl });
-        slotsWrap.append(rowEl);
-      });
-      rows.push(slotsWrap);
-      if (slots.length < 24) {
-        rows.push(
-          mk(
-            "div",
-            {},
-            textButton(t3("editor_add_time", this.hass), () => {
-              const used = new Set(slots.filter((s4) => isValidFixedSlotTime(s4)).map((s4) => s4.hour));
-              let hour = 12;
-              while (used.has(hour) && used.size < 24) hour = (hour + 1) % 24;
-              const newSlot = { kind: "time", scene_key: this.options[0]?.[0] ?? "relax", hour, minute: 0 };
-              slots.push(newSlot);
-              this.renderForm();
-            })
-          )
-        );
-      }
-    }
-    save() {
-      const { f: f3, kind, scene: s4, zid, mode } = this;
-      const name = f3.name.trim();
-      const common = { zone_id: zid, name };
-      if (s4 && isBuiltinScene(s4) && (mode === "add" || mode === "edit")) {
-        const msg = {
-          type: `${DOMAIN}/save_zone_scene`,
-          zone_id: zid,
-          scene_key: s4.key,
-          scope: this.scope,
-          ...this.scope === "global" ? {} : { name },
-          ...this._excludedLightsPayload()
-        };
-        if (kind === "static" || kind === "dynamic") {
-          msg.colors = f3.colours.map(cloneColourStop);
-          msg.color_temperature = cloneColorTemp(this.ct);
-          msg.speed = kind === "static" ? DEFAULT_SPEED : f3.speed;
-          void this.send(msg, true);
-          return;
-        }
-        if (kind === "effect") {
-          const live = activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s4.key;
-          const apply = mode === "edit" && this.hasLights && live && !this.previewed;
-          Object.assign(msg, {
-            speed: f3.speed,
-            brightness: f3.bri,
-            ...this.colourPayload(),
-            ...mode === "edit" ? { apply } : {}
-          });
-          void this.send(msg, !apply);
-          return;
-        }
-        if (kind === "smart") {
-          Object.assign(msg, this._preparedSlots());
-          void this.send(msg, false);
-          return;
-        }
-      }
-      const addToZone = mode === "add" && s4?.source === "custom";
-      if (addToZone && s4 && this._stateSignature() === this._initialSig) {
-        const nextKeys = [.../* @__PURE__ */ new Set([...roomSceneKeys(zid), s4.key])];
-        void this.send({ type: `${DOMAIN}/set_zone_scenes`, zone_id: zid, scenes: nextKeys }, kind !== "smart", s4.key);
-        return;
-      }
-      const addFlag = addToZone ? { add_to_zone: true } : {};
-      const excludedFlag = this._excludedLightsPayload();
-      if (kind === "static" || kind === "dynamic") {
-        void this.send(
-          {
-            type: `${DOMAIN}/save_palette`,
-            ...common,
-            colors: f3.colours.map(cloneColourStop),
-            color_temperature: cloneColorTemp(this.ct),
-            speed: kind === "static" ? DEFAULT_SPEED : f3.speed,
-            ...this.own && s4 ? { palette_id: s4.key } : {},
-            ...addFlag,
-            ...excludedFlag
-          },
-          true
-        );
-        return;
-      }
-      if (kind === "smart") {
-        const { slots, transition } = this._preparedSlots();
-        void this.send({
-          type: `${DOMAIN}/save_smart_scene`,
-          ...common,
-          slots,
-          transition,
-          ...this.own && s4 ? { scene_key: s4.key } : {},
-          ...addFlag,
-          ...excludedFlag
-        });
-        return;
-      }
-      if (kind === "saved") {
-        void this.send({
-          type: `${DOMAIN}/save_captured_scene`,
-          ...common,
-          ...s4 ? { scene_key: s4.key } : {},
-          ...excludedFlag
-        });
-        return;
-      }
-      const liveCustomEdit = mode === "edit" && !this.previewed && activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s4?.key;
-      void this.send(
-        {
-          type: `${DOMAIN}/save_custom_effect`,
-          ...common,
-          ...s4 ? { effect_key: s4.key } : {},
-          base: f3.base,
-          brightness: f3.bri,
-          speed: f3.speed,
-          ...this.colourPayload(),
-          ...addFlag,
-          ...excludedFlag
-        },
-        !liveCustomEdit
-      );
-    }
-    async resetOverride() {
-      const s4 = this.scene;
-      if (!s4) return;
-      const isGlobal = this.scope === "global";
-      const name = isGlobal ? this.defaultName : s4.name || s4.key;
-      const question = isGlobal ? t3("editor_reset_all_rooms_confirm", this.hass, { name }) : s4.global_customized ? t3("editor_reset_to_global_confirm", this.hass, { name }) : t3("editor_reset_room_confirm", this.hass, { name });
-      if (!await confirmAction(question, t3("common_reset", this.hass), { lang: this.hass })) return;
-      const live = activeZoneScene(this.hass, this.zid, this.selectEntityId)?.key === s4.key;
-      const msg = {
-        type: `${DOMAIN}/save_zone_scene`,
-        zone_id: this.zid,
-        scene_key: s4.key,
-        scope: this.scope,
-        reset: true,
-        ...this.kind === "effect" ? { apply: this.hasLights && live && !this.previewed } : {}
-      };
-      void this.send(msg, live && this.kind !== "smart" && !(this.kind === "effect" && !this.previewed));
-    }
-    async removeScene() {
-      const s4 = this.scene;
-      if (!s4) return;
-      const name = s4.name || s4.key;
-      const question = t3(s4.kind === "saved" ? "editor_delete_confirm" : "editor_delete_all_rooms_confirm", this.hass, { name });
-      if (!await confirmAction(question, t3("common_delete", this.hass), { lang: this.hass })) return;
-      if (s4.kind === "saved") {
-        void this.send({ type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zid, scene_key: s4.key });
-      } else if (s4.kind === "smart") {
-        void this.send({ type: `${DOMAIN}/delete_smart_scene`, zone_id: this.zid, scene_key: s4.key });
-      } else if (s4.kind === "effect") {
-        void this.send({ type: `${DOMAIN}/delete_custom_effect`, zone_id: this.zid, effect_key: s4.key });
-      } else {
-        void this.send({ type: `${DOMAIN}/delete_palette`, zone_id: this.zid, palette_id: s4.key });
-      }
-    }
-    // Sends one command. On a failure the editor stays open and the message goes to a toast.
-    async send(msg, startScene = false, explicitKey = null) {
-      if (this.busy) return;
-      this.busy = true;
-      if (this.timer !== null) {
-        clearTimeout(this.timer);
-        this.timer = null;
-      }
-      this.sync();
-      try {
-        const res = await this.hass.callWS(msg);
-        if (startScene && this.hasLights) {
-          if (this.previewed) await this.endPreview(false);
-          const targetKey = explicitKey ?? res?.scene_key ?? res?.palette_id ?? res?.effect_key ?? this.scene?.key;
-          if (targetKey) await this.start(targetKey, msg.name ?? this.f.name.trim());
-        }
-        this._savedOrDeleted = true;
-        this.sheet?.close();
-      } catch (err) {
-        toast(errorText(err, this.hass));
-        this.busy = false;
-        this.sync();
-      }
-    }
-    // After saving or adding a scene, start it deterministically on the room's lights.
-    async start(key, name) {
-      const entityId = (await waitForZoneScene(this.zid, key, 1500))?.scene_entity_id;
-      try {
-        if (entityId) await this.hass.callService("scene", "turn_on", {}, { entity_id: entityId });
-        else if (this.selectEntityId) {
-          await this.hass.callService("select", "select_option", { option: name }, { entity_id: this.selectEntityId });
-        }
-      } catch (err) {
-        toast(errorText(err, this.hass));
-      }
-    }
-  };
-  if (typeof customElements !== "undefined" && !customElements.get("scenic-zha-scene-editor")) {
-    customElements.define("scenic-zha-scene-editor", ScenicZhaSceneEditor);
-  }
-  async function openSceneEditor(hass, room, { scene = null, kind = null, back = null, mode = null, library = null, onSheet = null, isAlive = null } = {}) {
-    if (typeof customElements !== "undefined" && !customElements.get("scenic-zha-scene-editor")) {
-      customElements.define("scenic-zha-scene-editor", ScenicZhaSceneEditor);
-    }
-    const editor = document.createElement("scenic-zha-scene-editor");
-    editor.configure(hass, room, scene, kind, back, { mode, library, onSheet, isAlive });
-    if (!await editor.prepare()) return null;
-    const delBtn = editor.mode !== "new" && editor.own ? textButton(t3("common_delete", hass), () => {
-      void editor.removeScene();
-    }, "var(--error-color, #db4437)") : null;
-    if (delBtn) delBtn.style.marginRight = "auto";
-    const resetBtn = editor._hasAnyOverride ? textButton("", () => {
-      void editor.resetOverride();
-    }, "var(--error-color, #db4437)") : null;
-    if (resetBtn) resetBtn.style.marginRight = "auto";
-    const cancelBtn = textButton(t3("common_cancel", hass), async () => {
-      if (editor.busy) return;
-      if (editor._isDirty() && !await confirmAction(t3("editor_discard_confirm", hass), t3("common_discard", hass), { lang: hass })) return;
-      editor._cancelledViaBtn = true;
-      editor.sheet?.close();
-      editor.back?.();
-    });
-    const saveBtn = textButton(editor.saveLabel, () => {
-      editor.save();
-    });
-    const buttons = [delBtn, resetBtn, cancelBtn, saveBtn].filter((btn) => Boolean(btn));
-    const footer = sheetFooter(buttons);
-    editor.bindFooter({ buttons, saveBtn, resetBtn });
-    const beforeClose = async () => {
-      if (editor.busy) return false;
-      if (editor._isDirty()) return confirmAction(t3("editor_discard_confirm", hass), t3("common_discard", hass), { lang: hass });
-      return true;
-    };
-    const sheet = openSheet({ title: editor.sheetTitle, body: editor, footer, wide: true, beforeClose });
-    editor.sheet = sheet;
-    onSheet?.(sheet);
-    sheet.addEventListener("close", () => {
-      void editor.endPreview(true);
-      if (!editor._savedOrDeleted && !editor._cancelledViaBtn && sheet._dismissedByUser) editor.back?.();
-    });
-    editor.queuePreview();
-    return sheet;
-  }
-
-  // frontend/src/add-scene.ts
-  var ScenicZhaAddScene = class extends i4 {
-    static properties = {
-      view: { state: true },
-      chip: { state: true },
-      subChip: { state: true },
-      effectChip: { state: true },
-      searchOpen: { state: true }
-    };
-    static styles = [
-      CHIP_CSS,
-      SNAV_CSS,
-      i`
+    `];hass;zid;scene;back;own;mode;isBuiltinEdit;defaultName;_zoneName;_hasAnyOverride;hasLights;zoneLamps;excludedLights;selectEntityId;hasColor;ctMin;ctMax;hasCt;lib;_initialLib;_initialSig;onSheet;isAlive;previewed;previewPromise;tried;timer;buttons;saveBtn;resetBtn;sheet;_prepared;selectedStop;_savedOrDeleted;_cancelledViaBtn;kind;f;ct;fx;bases;presetsByBase;options;sheetTitle;saveLabel;_slotRows;_nextSlotId;_slotVisualOrder;constructor(){super(),this.scope="zone",this.busy=!1,this._rev=0,this.zid="",this.scene=null,this.back=null,this.own=!1,this.mode="new",this.isBuiltinEdit=!1,this.defaultName="",this._zoneName="",this._hasAnyOverride=!1,this.hasLights=!1,this.zoneLamps=[],this.excludedLights=new Set,this.selectEntityId=null,this.hasColor=!0,this.ctMin=se,this.ctMax=re,this.hasCt=!1,this.lib=[],this._initialLib=[],this._initialSig=null,this.onSheet=null,this.isAlive=null,this.previewed=!1,this.previewPromise=null,this.tried=null,this.timer=null,this.buttons=[],this.saveBtn=null,this.resetBtn=null,this.sheet=null,this._prepared=!1,this.selectedStop=0,this._savedOrDeleted=!1,this._cancelledViaBtn=!1,this.kind="dynamic",this.f={name:"",colours:[],speed:dt,slots:[],transition:jn,base:"candle",bri:100},this.ct=null,this.fx={white:!1,kelvin:2700,rgb:[255,170,90],xy:null},this.bases=null,this.presetsByBase=null,this.options=[],this.sheetTitle="",this.saveLabel="Save",this._slotRows=[],this._nextSlotId=1,this._slotVisualOrder=!1}_touch(){this._rev+=1}_smartMaxTransition(){let e=as(this.f.slots);return e==null?1800:Math.min(1800,Math.max(0,e-1))}_clampSmartTransition(){let e=this._smartMaxTransition();this.f.transition=Math.max(0,Math.min(e,Math.round(Number(this.f.transition)||0)))}_initSlotRows(e){je(e),this._slotVisualOrder=!1,this._slotRows=e.map(t=>({id:this._nextSlotId++,slot:t,timeText:t.kind==="time"?ln(t.hour,t.minute):"",offsetText:t.kind==="time"?"":String(t.offset_minutes)}))}_syncSlotRowsOrder(){je(this.f.slots),this._slotRows.sort((e,t)=>this.f.slots.indexOf(e.slot)-this.f.slots.indexOf(t.slot)),this._slotVisualOrder=!1}configure(e,t,n=null,s=null,r=null,o={}){let l=String(t.zone_id),a=ve(I,{zone_id:l}),c=!!(n&&(n.source==="custom"||n.kind==="saved")),d=o.mode||(n?"edit":"new"),h=!!(ds(n)&&(d==="add"||d==="edit")),p=n?.default_name||n?.name||n?.key||"",m=n?.name||n?.key||"",f=h&&!n?.customized&&n?.global_customized?"global":"zone",_=!!(h&&(n?.customized||n?.global_customized)),b=o.library,g=Array.isArray(b)?b:Array.isArray(b?.scenes)?b.scenes:[],v=Array.isArray(a?.lamps)?a.lamps:[],E=new Set(v.map(T=>T.entity_id)),C=Array.isArray(n?.excluded_lights)?n.excluded_lights.filter(T=>E.has(T)):[];this.hass=e,this.zid=l,this.scene=n,this.back=r,this.own=c,this.mode=d,this.isBuiltinEdit=h,this.defaultName=p,this._zoneName=m,this.scope=f,this._hasAnyOverride=_,this.hasLights=!!(v.length||a?.light_entity_id),this.zoneLamps=v,this.excludedLights=new Set(C.length<v.length?C:[]),this.selectEntityId=a?.select_entity_id||null,this.hasColor=a?!!a.has_color:!0,this.ctMin=a?.ct_min_kelvin??se,this.ctMax=a?.ct_max_kelvin??re,this.hasCt=a?.ct_min_kelvin!=null&&a?.ct_max_kelvin!=null,this.lib=g,this._initialLib=g,this._initialSig=null,this.onSheet=o.onSheet||null,this.isAlive=o.isAlive||null,this.busy=!1,this.previewed=!1,this.previewPromise=null,this.tried=null,this.timer=null,this.selectedStop=0,this._savedOrDeleted=!1,this._cancelledViaBtn=!1,this._slotRows=[],this._slotVisualOrder=!1;let $=n?br(n):[],A=n?n.kind==="effect"?"effect":n.kind==="saved"||n.kind==="smart"?n.kind:n.kind==="standard"||$.length<=1?"static":"dynamic":s??"dynamic";this.kind=A;let z=n?.name||n?.key||"";if(this.f={name:z,colours:[],speed:dt,slots:[],transition:jn,base:"candle",bri:100},this.sheetTitle=d==="new"?u(Ra[A],e):d==="add"?u("editor_add_name",e,{name:z}):u("editor_change_name",e,{name:z}),this.saveLabel=d==="add"?u("common_add",e):u("common_save",e),this.kind==="static"||this.kind==="dynamic"){this.f.colours=n?$.slice(0,this.kind==="static"?1:9):this.kind==="static"?[ls()]:vr();let T=n&&"speed"in n?n.speed:void 0;if(this.f.speed=typeof T=="number"?Math.min(1,Math.max(0,T)):dt,this.ct=ze(n),!n&&this.kind==="static"&&!this.hasColor&&this.hasCt){let O=Math.min(this.ctMax,Math.max(this.ctMin,2700));this.ct={kelvin:O,brightness:75},this.f.colours[0]={rgb:q(O)??[255,178,94],brightness:75}}this.selectedStop=Math.max(0,Math.min(this.f.colours.length-1,this.selectedStop))}if(this.kind==="smart"){this.f.slots=n?yr(n):ss(),this._initSlotRows(this.f.slots);let T=n&&"transition"in n?n.transition:void 0;this.f.transition=typeof T=="number"?Math.max(0,Math.min(1800,Math.round(T))):jn,this._clampSmartTransition()}this.kind==="effect"&&g.length&&this._initEffect(),this._initialSig=this._stateSignature(),this._touch()}bindFooter({buttons:e,saveBtn:t,resetBtn:n=null}){this.buttons=e,this.saveBtn=t,this.resetBtn=n,this.sync()}async prepare(){if(this._prepared)return!1;this._prepared=!0;let e=It={},{kind:t}=this;if((t==="smart"||t==="effect")&&!this._initialLib.length)try{let n=await this.hass.callWS({type:`${P}/library`,zone_id:this.zid});if(It!==e)return!1;this.lib=n?.scenes??[]}catch(n){return It===e&&(It=null,Z(ee(n,this.hass))),!1}if(It!==e||(It=null,this.isAlive&&!this.isAlive()))return!1;if(t==="smart"){let n=new Map;for(let s of[...this.lib,...S.data?.zone_scenes?.[this.zid]??[]])(s.kind==="standard"||s.kind==="palette")&&!n.has(s.key)&&n.set(s.key,s);this.options=[...n.values()].map(s=>[s.key,s.name||s.key])}return t==="effect"&&this._initEffect(),this._initialSig=this._stateSignature(),this._touch(),!0}disconnectedCallback(){super.disconnectedCallback(),this.timer!==null&&(clearTimeout(this.timer),this.timer=null)}updated(e){this.sync()}_excludedLightsPayload(){return this.zoneLamps.length<=1||this.isBuiltinEdit&&this.scope==="global"?{}:{excluded_lights:[...this.excludedLights].sort()}}_stateSignature(){let{kind:e,f:t}=this,n=[...this.excludedLights].sort();return JSON.stringify(e==="static"||e==="dynamic"?{name:t.name.trim(),colours:t.colours,speed:t.speed,ct:this.ct,excluded:n}:e==="effect"?{name:t.name.trim(),base:t.base,bri:t.bri,speed:t.speed,fx:this.fx,excluded:n}:e==="smart"?{name:t.name.trim(),slots:t.slots,transition:t.transition,excluded:n}:{name:t.name.trim(),excluded:n})}_isDirty(){return this._initialSig!=null&&this._stateSignature()!==this._initialSig}_initEffect(){let{f:e,scene:t}=this,n=t?.kind==="effect"&&Array.isArray(t.presets)?t.presets:[],s=[...this.lib,...n],{basesByKey:r,presetsByBase:o}=qn(s);this.bases=r,this.presetsByBase=o;let l=t?.kind==="effect"?t.base:void 0;e.base=l||([...r.keys()][0]??"candle"),e.bri=100,this._applyEffectSource(t??r.get(e.base)??null);let a=t?.kind==="effect"&&typeof t.speed=="number"?t.speed:void 0;e.speed=typeof a=="number"?Math.min(1,Math.max(0,a)):this.range().def}_applyEffectSource(e,t=[255,170,90]){let{f:n}=this,s=ze(e??null),r=e?ke(e)[0]:void 0,o=e&&"xy_colors"in e?e.xy_colors?.[0]:void 0,l=e?Number(sn(e)[0]):Number.NaN,a=!this.hasColor&&this.hasCt&&!s&&n.base==="candle",c=!a&&(!!s||!this.hasColor&&this.hasCt),d=n.base==="candle"?2e3:2700,h=s?Math.min(this.ctMax,Math.max(this.ctMin,Math.round(s.kelvin))):Math.min(this.ctMax,Math.max(this.ctMin,d)),p=a?null:Array.isArray(r)&&r.length>=3?[Math.max(0,Math.min(255,Math.round(Number(r[0])||0))),Math.max(0,Math.min(255,Math.round(Number(r[1])||0))),Math.max(0,Math.min(255,Math.round(Number(r[2])||0)))]:c?q(h)??[...t]:[...t],m=this.bases?.get(n.base)?.xy_colors?.[0],f=Array.isArray(o)&&o.length===2?[o[0],o[1]]:Array.isArray(m)&&m.length===2?[m[0],m[1]]:null;this.fx={white:c,kelvin:h,rgb:c&&s?q(h)??p:p,xy:a?f:!c&&Array.isArray(o)&&o.length===2?[o[0],o[1]]:null},Number.isFinite(l)&&l>=1&&(n.bri=Math.min(100,Math.round(l)))}_isPresetActive(e){return Yn(e,this.fx,{hasColor:this.hasColor,base:this.f.base})}range(){let e=this.scene?.kind==="effect"?this.scene:null;return ct(this.bases?.get(this.f.base)??e)}colourPayload(){return Xn(this.fx)}previewMessage(){let{kind:e,f:t,zid:n}=this;return e==="static"||e==="dynamic"?{type:`${P}/preview_palette`,zone_id:n,colors:t.colours.map(Gn),color_temperature:Fn(this.ct),...this._excludedLightsPayload()}:e==="effect"?{type:`${P}/preview_effect`,zone_id:n,base:t.base,brightness:t.bri,speed:t.speed,...this.colourPayload(),...this._excludedLightsPayload()}:null}queuePreview(){let e=this.hasLights?this.previewMessage():null;if(!e)return;let t=JSON.stringify(e);t!==this.tried&&(this.timer!==null&&clearTimeout(this.timer),this.timer=setTimeout(()=>{this.timer=null,this.tried=t,this.previewed=!0;let n=Promise.resolve(this.hass.callWS(e)).catch(s=>Z(ee(s,this.hass))).finally(()=>{this.previewPromise===n&&(this.previewPromise=null)});this.previewPromise=n},300))}async endPreview(e){this.timer!==null&&(clearTimeout(this.timer),this.timer=null);let t=this.previewPromise;this.previewPromise=null,t&&await t,this.previewed&&(this.previewed=!1,await Promise.resolve(this.hass.callWS({type:`${P}/end_preview`,zone_id:this.zid,restore:e})).catch(n=>Z(ee(n,this.hass))))}sync(){for(let e of this.buttons)e.disabled=this.busy;if(this.saveBtn&&(this.saveBtn.disabled=this.busy||this.scope!=="global"&&!this.f.name.trim()),this.resetBtn){let e=this.scope==="global"?!!this.scene?.global_customized:!!this.scene?.customized;this.resetBtn.hidden=!e,this.resetBtn.textContent=u(this.scope==="global"?"editor_reset_to_builtin":"common_reset",this.hass)}}_renderRangeSlider({min:e,max:t,step:n,value:s,ariaLabel:r,disabled:o=!1,ticks:l=0,onInput:a}){let c=t-e,d=c>0?Math.max(0,Math.min(1,(Number(s)-e)/c)):0,h=l>=2?Math.round(d*(l-1)):-1;return y`
+      <span
+        class=${l>=2?"rng stepped":"rng"}
+        style=${j({"--frac":String(d)})}
+        data-empty=${String(c<=0||d<=0)}
+        data-full=${String(c>0&&d>=1)}
+        data-disabled=${String(!!o)}
+      >
+        <span class="rng-track" aria-hidden="true">
+          <span class="rng-fill"></span>
+          ${l>=2?y`<span class="rng-ticks">
+                ${Array.from({length:l},(p,m)=>y`
+                    <span
+                      class="rng-tick"
+                      style=${j({left:`${m/(l-1)*100}%`})}
+                      data-step=${String(m+1)}
+                      data-passed=${String(m<h)}
+                      data-current=${String(m===h)}
+                    ></span>
+                  `)}
+              </span>`:x}
+        </span>
+        <input
+          type="range"
+          min=${String(e)}
+          max=${String(t)}
+          step=${String(n)}
+          .value=${U(String(s))}
+          aria-label=${r}
+          ?disabled=${o}
+          @input=${p=>{a(Number(p.target.value))}}
+        />
+      </span>
+    `}_renderWhiteRow(e,t){let n=Math.min(this.ctMax,Math.max(this.ctMin,Math.round(e??2700)));return y`
+      <label class="r">
+        <span>${u("editor_white",this.hass)}</span>
+        ${this._renderRangeSlider({min:this.ctMin,max:this.ctMax,step:100,value:n,ariaLabel:u("editor_white_temp",this.hass),onInput:s=>{t(s),this._touch(),this.queuePreview()}})}
+        <span class="val-lbl">${n} K</span>
+      </label>
+    `}_renderSelect(e,t,n,s=""){return y`
+      <select
+        class=${s||x}
+        .value=${U(t)}
+        @change=${r=>n(r.target.value)}
+      >
+        ${e.map(([r,o])=>y`<option value=${r} ?selected=${r===t}>${o}</option>`)}
+      </select>
+    `}_renderScopeRow(){if(!this.isBuiltinEdit)return x;let e=[["zone",u("editor_this_room",this.hass)],["global",u("editor_all_rooms",this.hass)]],t=u("editor_applies_to",this.hass);return y`
+      <div class="r">
+        <span>${t}</span>
+        <div class="seg" role="radiogroup" aria-label=${t}>
+          ${e.map(([n,s])=>y`
+              <button
+                type="button"
+                class="seg-btn"
+                role="radio"
+                aria-checked=${String(this.scope===n)}
+                @click=${()=>{this.scope!==n&&(n==="global"?(this._zoneName=this.f.name,this.f.name=this.defaultName):this.f.name=this._zoneName,this.scope=n,this.queuePreview())}}
+              >
+                ${s}
+              </button>
+            `)}
+        </div>
+      </div>
+    `}_renderLightsRow(e){if(this.zoneLamps.length<=1||e)return x;let t=this.zoneLamps.filter(n=>!this.excludedLights.has(n.entity_id)).length;return y`
+      <div class="r">
+        <span>${u("editor_lights",this.hass)}</span>
+        <div class="presets">
+          ${this.zoneLamps.map(n=>{let s=!this.excludedLights.has(n.entity_id),r=s&&t<=1;return y`
+              <button
+                type="button"
+                class="chip"
+                aria-pressed=${String(s)}
+                ?disabled=${r}
+                @click=${()=>{if(s){if(t<=1)return;this.excludedLights.add(n.entity_id)}else this.excludedLights.delete(n.entity_id);this._touch(),this.queuePreview()}}
+              >
+                ${n.name||n.entity_id}
+              </button>
+            `})}
+        </div>
+      </div>
+    `}_renderPaletteRows(){let{f:e,kind:t}=this,n=t==="dynamic"||this.hasColor,s=Math.max(0,Math.min(e.colours.length-1,this.selectedStop)),r=e.colours[s],o=at.length,l=gr(e.speed);return y`
+      ${n?t==="dynamic"?y`
+              <div class="r">
+                <span>${u(e.colours.length>1?"editor_colours":"editor_colour",this.hass)}</span>
+                <div class="stops">
+                  ${e.colours.map((a,c)=>{let d=u("editor_colour_n",this.hass,{n:c+1});return y`
+                      <span
+                        class="stop-wrap"
+                        data-active=${String(c===s)}
+                        @click=${()=>{this.selectedStop!==c&&(this.selectedStop=c,this._touch())}}
+                      >
+                        <input
+                          type="color"
+                          .value=${U(kt(a.rgb))}
+                          aria-label=${d}
+                          @focus=${()=>{this.selectedStop!==c&&(this.selectedStop=c,this._touch())}}
+                          @input=${h=>{a.rgb=Kn(h.target.value),delete a.xy,this.ct=null,this.selectedStop!==c&&(this.selectedStop=c),this._touch(),this.queuePreview()}}
+                        />
+                      </span>
+                    `})}
+                  <button
+                    type="button"
+                    class="stop-btn"
+                    title=${u("editor_remove_selected_stop",this.hass)}
+                    aria-label=${u("editor_remove_selected_colour_stop",this.hass)}
+                    ?disabled=${e.colours.length<=1}
+                    @click=${()=>{e.colours.length<=1||(e.colours.splice(s,1),this.selectedStop=Math.max(0,Math.min(e.colours.length-1,s)),this.ct=null,this._touch(),this.queuePreview())}}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    class="stop-btn"
+                    title=${u("editor_add_colour_stop",this.hass)}
+                    aria-label=${u("editor_add_colour_stop",this.hass)}
+                    ?disabled=${e.colours.length>=9}
+                    @click=${()=>{if(e.colours.length>=9)return;let a=e.colours[s]||ls();e.colours.push({rgb:ts(a.rgb,36),brightness:a.brightness}),this.selectedStop=e.colours.length-1,this.ct=null,this._touch(),this.queuePreview()}}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            `:y`
+              <label class="r">
+                <span>${u("editor_colour",this.hass)}</span>
+                ${e.colours.map((a,c)=>y`
+                  <input
+                    type="color"
+                    .value=${U(kt(a.rgb))}
+                    aria-label=${u("editor_colour_n",this.hass,{n:c+1})}
+                    @input=${d=>{a.rgb=Kn(d.target.value),delete a.xy,this.ct=null,this._touch(),this.queuePreview()}}
+                  />
+                `)}
+              </label>
+            `:x}
+      ${t==="static"?y`
+            <label class="r">
+              <span>${u("editor_brightness",this.hass)}</span>
+              ${this._renderRangeSlider({min:1,max:100,step:1,value:e.colours[0].brightness,ariaLabel:u("editor_brightness",this.hass),onInput:a=>{e.colours[0].brightness=a,this.ct&&(this.ct={kelvin:this.ct.kelvin,brightness:a}),this._touch(),this.queuePreview()}})}
+              <span class="val-lbl">${e.colours[0].brightness}%</span>
+            </label>
+            ${this.hasCt?this._renderWhiteRow(this.ct?.kelvin,a=>{this.ct={kelvin:a,brightness:e.colours[0].brightness},e.colours[0].rgb=q(a)??e.colours[0].rgb,delete e.colours[0].xy}):x}
+          `:y`
+            <label class="r">
+              ${e.colours.length>1?y`<span class="r-lbl">
+                    <span>${u("editor_brightness",this.hass)}</span>
+                    <span class="r-sub">${u("editor_colour_n",this.hass,{n:s+1})}</span>
+                  </span>`:y`<span>${u("editor_brightness",this.hass)}</span>`}
+              ${this._renderRangeSlider({min:1,max:100,step:1,value:r.brightness,ariaLabel:u("editor_brightness_of_colour",this.hass,{n:s+1}),onInput:a=>{let c=e.colours[Math.max(0,Math.min(e.colours.length-1,this.selectedStop))];c.brightness=a,this._touch(),this.queuePreview()}})}
+              <span class="val-lbl">${r.brightness}%</span>
+            </label>
+            <label class="r">
+              <span>${u("editor_speed",this.hass)}</span>
+              ${this._renderRangeSlider({min:1,max:o,step:1,value:l,ariaLabel:u("editor_speed",this.hass),ticks:o,onInput:a=>{e.speed=_r(a),this._touch()}})}
+              <span class="val-lbl">${l} / ${o}</span>
+            </label>
+          `}
+    `}_renderEffectRows(){let{f:e,fx:t}=this,n=this.bases?[...this.bases].map(([c,d])=>[c,d.name||c]):[],s=Zn(this.presetsByBase?.get(e.base),e.base,this.hasColor),r=(t.white?q(t.kelvin):t.rgb)??[255,170,90],o=u("editor_colour",this.hass),l=this.range(),a=on(e.speed,l);return y`
+      ${!this.scene||this.scene.source==="custom"?y`
+            <label class="r">
+              <span>${u("editor_effect",this.hass)}</span>
+              ${this._renderSelect(n,e.base,c=>{e.base=c,e.speed=this.range().def,this.scene||(e.bri=100,this._applyEffectSource(this.bases?.get(e.base))),this._touch(),this.queuePreview()},"grow")}
+            </label>
+          `:x}
+      ${s.length?y`
+            <div class="r">
+              <span>${u("editor_presets",this.hass)}</span>
+              <div class="presets">
+                ${s.map(c=>y`
+                    <button
+                      type="button"
+                      class="chip"
+                      aria-pressed=${String(this._isPresetActive(c))}
+                      @click=${()=>{this._applyEffectSource(c,this.fx.rgb??void 0),this._touch(),this.queuePreview()}}
+                    >
+                      ${c.chip_name||c.name||u("common_default",this.hass)}
+                    </button>
+                  `)}
+              </div>
+            </div>
+          `:x}
+      ${this.hasColor?y`
+            <label class="r">
+              <span>${o}</span>
+              <input
+                type="color"
+                .value=${U(kt(r))}
+                aria-label=${o}
+                @input=${c=>{Object.assign(t,{white:!1,xy:null,rgb:Kn(c.target.value)}),this._touch(),this.queuePreview()}}
+              />
+            </label>
+          `:x}
+      ${this.hasCt?this._renderWhiteRow(t.kelvin,c=>{Object.assign(t,{white:!0,kelvin:c,xy:null,rgb:q(c)??t.rgb})}):x}
+      <label class="r">
+        <span>${u("editor_brightness",this.hass)}</span>
+        ${this._renderRangeSlider({min:1,max:100,step:1,value:e.bri,ariaLabel:u("editor_brightness",this.hass),onInput:c=>{e.bri=c,this._touch(),this.queuePreview()}})}
+        <span class="val-lbl">${e.bri}%</span>
+      </label>
+      <label class="r">
+        <span>${u("editor_speed",this.hass)}</span>
+        ${this._renderRangeSlider({min:1,max:oe,step:1,value:a,ariaLabel:u("editor_speed",this.hass),ticks:oe,onInput:c=>{e.speed=an(c,l),this._touch(),this.queuePreview()}})}
+        <span class="val-lbl">${a} / ${oe}</span>
+      </label>
+    `}_renderSavedRows(){if(!this.scene)return x;let e=this.scene;return y`
+      <div>
+        <button
+          type="button"
+          class="txt-btn"
+          @click=${()=>{this.send({type:`${P}/save_captured_scene`,zone_id:this.zid,scene_key:e.key,name:this.f.name.trim()||e.name,replace:!0,...this._excludedLightsPayload()})}}
+        >
+          ${u("editor_update_current_lights",this.hass)}
+        </button>
+      </div>
+    `}_formatTransition(e){if(e<=0)return u("editor_instant",this.hass);if(e<60)return u("editor_sec",this.hass,{n:e});let t=e/60;return u("editor_min",this.hass,{n:Number.isInteger(t)?t:t.toFixed(1)})}_renderSmartRows(){let e=this._smartMaxTransition(),t=Math.max(0,Math.min(e,Math.round(Number(this.f.transition)||0))),n=new Map;this._slotVisualOrder&&[...this._slotRows].sort((c,d)=>rn(c.slot)-rn(d.slot)).forEach((c,d)=>n.set(c.id,d));let s=u("editor_time",this.hass),r=u("editor_offset_minutes",this.hass),o=u("editor_remove_time",this.hass),l=[["time",u("editor_clock",this.hass)],["sunrise",u("editor_sunrise",this.hass)],["sunset",u("editor_sunset",this.hass)]];return y`
+      <label class="r">
+        <span>${u("editor_transition",this.hass)}</span>
+        ${this._renderRangeSlider({min:0,max:e,step:e>=60?5:1,value:t,ariaLabel:u("editor_transition_duration",this.hass),disabled:e===0,onInput:a=>{this.f.transition=Math.max(0,Math.min(e,Math.round(a||0))),this._touch()}})}
+        <span class="val-lbl">${this._formatTransition(t)}</span>
+      </label>
+      <div class="r"><span>${u("editor_times",this.hass)}</span></div>
+      <div class="slots">
+        ${De(this._slotRows,a=>a.id,a=>{let{slot:c}=a,d=this.options.some(([f])=>f===c.scene_key)?this.options:[...this.options,[c.scene_key,c.scene_key]],h=f=>{if(c.kind!=="time")return;let _=f.target.value;a.timeText=_;let b=rs(_);b&&(b.hour!==c.hour||b.minute!==c.minute)&&(c.hour=b.hour,c.minute=b.minute,this._clampSmartTransition(),this._slotVisualOrder=!0,je(this.f.slots)),this._touch()},p=f=>{if(c.kind==="time")return;let _=String(f.target.value??"").trim(),b=_===""?0:Number(_),g=Number.isFinite(b)?Math.max(-720,Math.min(720,Math.trunc(b))):c.offset_minutes;a.offsetText=String(g),g!==c.offset_minutes&&(c.offset_minutes=g,this._slotVisualOrder=!0,je(this.f.slots)),this._touch()},m=this._slotVisualOrder?{order:String(n.get(a.id)??0)}:{};return y`
+              <div
+                class="slot"
+                style=${j(m)}
+                @focusout=${f=>{let _=f.relatedTarget,b=f.currentTarget;!_||b.contains?.(_)||this._slotVisualOrder&&(this._syncSlotRowsOrder(),this._touch())}}
+              >
+                ${this._renderSelect(l,c.kind,f=>{let _=this.f.slots.indexOf(c);if(_<0)return;let b={...c.kind==="time"?{hour:c.hour,minute:c.minute}:{offset_minutes:c.offset_minutes},hour:c.kind==="time"?c.hour:12,scene_key:c.scene_key,kind:f},g=$t(b);this.f.slots[_]=g,a.slot=g,a.timeText=g.kind==="time"?ln(g.hour,g.minute):"",a.offsetText=g.kind==="time"?"":String(g.offset_minutes),this._clampSmartTransition(),this._syncSlotRowsOrder(),this._touch()})}
+                ${c.kind==="time"?y`
+                      <input
+                        type="time"
+                        .value=${U(a.timeText)}
+                        aria-label=${s}
+                        @input=${h}
+                        @change=${h}
+                        @blur=${()=>{rs(a.timeText)||(a.timeText=ln(c.hour,c.minute),this._touch())}}
+                      />
+                    `:y`
+                      <input
+                        type="number"
+                        step="5"
+                        min="-720"
+                        max="720"
+                        .value=${U(a.offsetText)}
+                        aria-label=${r}
+                        @input=${f=>{let _=String(f.target.value??"");a.offsetText=_;let b=_.trim();if(b!==""){let g=Number(b);if(Number.isFinite(g)){let v=Math.max(-720,Math.min(720,Math.trunc(g)));v!==c.offset_minutes&&(c.offset_minutes=v,this._slotVisualOrder=!0,je(this.f.slots))}}this._touch()}}
+                        @change=${p}
+                        @blur=${p}
+                      />
+                      <span>${u("editor_min_unit",this.hass)}</span>
+                    `}
+                ${this._renderSelect(d,c.scene_key,f=>{c.scene_key=f,this._touch()},"sc")}
+                ${this._slotRows.length>2?y`
+                      <button
+                        type="button"
+                        title=${o}
+                        aria-label=${o}
+                        @click=${()=>{let f=this.f.slots.indexOf(c);f>=0&&this.f.slots.splice(f,1),this._slotRows=this._slotRows.filter(_=>_.id!==a.id),this._clampSmartTransition(),this._syncSlotRowsOrder(),this._touch()}}
+                      >
+                        <ha-icon icon="mdi:close"></ha-icon>
+                      </button>
+                    `:x}
+              </div>
+            `})}
+      </div>
+      ${this._slotRows.length<24?y`
+            <div>
+              <button
+                type="button"
+                class="txt-btn"
+                @click=${()=>{let a=new Set(this.f.slots.filter(h=>os(h)).map(h=>h.hour)),c=12;for(;a.has(c)&&a.size<24;)c=(c+1)%24;let d={kind:"time",scene_key:this.options[0]?.[0]??"relax",hour:c,minute:0};this.f.slots.push(d),this._slotRows.push({id:this._nextSlotId++,slot:d,timeText:ln(c,0),offsetText:""}),this._clampSmartTransition(),this._syncSlotRowsOrder(),this._touch()}}
+              >
+                ${u("editor_add_time",this.hass)}
+              </button>
+            </div>
+          `:x}
+    `}render(){if(!this.hass)return x;let e=this.isBuiltinEdit&&this.scope==="global",{kind:t,f:n}=this;return y`
+      <div class="f">
+        ${this._renderScopeRow()}
+        <label class="r">
+          <span>${u("editor_name",this.hass)}</span>
+          <input
+            class="grow"
+            .value=${U(e?this.defaultName:n.name)}
+            maxlength="50"
+            autocomplete="off"
+            ?disabled=${e}
+            title=${e?u("editor_builtin_name_hint",this.hass):""}
+            @input=${s=>{n.name=s.target.value,this.saveBtn&&(this.saveBtn.disabled=this.busy||this.scope!=="global"&&!n.name.trim())}}
+          />
+        </label>
+        ${this._renderLightsRow(e)}
+        ${t==="static"||t==="dynamic"?this._renderPaletteRows():x}
+        ${t==="effect"?this._renderEffectRows():x}
+        ${t==="saved"?this._renderSavedRows():x}
+        ${t==="smart"?this._renderSmartRows():x}
+      </div>
+    `}_preparedSlots(){let{f:e}=this,t=je(e.slots.map($t)),n=as(t);return{slots:t,transition:n==null?e.transition:Math.min(e.transition,Math.max(0,n-1))}}save(){let{f:e,kind:t,scene:n,zid:s,mode:r}=this,o=e.name.trim(),l={zone_id:s,name:o};if(n&&ds(n)&&(r==="add"||r==="edit")){let p={type:`${P}/save_zone_scene`,zone_id:s,scene_key:n.key,scope:this.scope,...this.scope==="global"?{}:{name:o},...this._excludedLightsPayload()};if(t==="static"||t==="dynamic"){p.colors=e.colours.map(Gn),p.color_temperature=Fn(this.ct),p.speed=t==="static"?dt:e.speed,this.send(p,!0);return}if(t==="effect"){let m=Ye(this.hass,s,this.selectEntityId)?.key===n.key,f=r==="edit"&&this.hasLights&&m&&!this.previewed;Object.assign(p,{speed:e.speed,brightness:e.bri,...this.colourPayload(),...r==="edit"?{apply:f}:{}}),this.send(p,!f);return}if(t==="smart"){Object.assign(p,this._preparedSlots()),this.send(p,!1);return}}let a=r==="add"&&n?.source==="custom";if(a&&n&&this._stateSignature()===this._initialSig){let p=[...new Set([...oi(s),n.key])];this.send({type:`${P}/set_zone_scenes`,zone_id:s,scenes:p},t!=="smart",n.key);return}let c=a?{add_to_zone:!0}:{},d=this._excludedLightsPayload();if(t==="static"||t==="dynamic"){this.send({type:`${P}/save_palette`,...l,colors:e.colours.map(Gn),color_temperature:Fn(this.ct),speed:t==="static"?dt:e.speed,...this.own&&n?{palette_id:n.key}:{},...c,...d},!0);return}if(t==="smart"){let{slots:p,transition:m}=this._preparedSlots();this.send({type:`${P}/save_smart_scene`,...l,slots:p,transition:m,...this.own&&n?{scene_key:n.key}:{},...c,...d});return}if(t==="saved"){this.send({type:`${P}/save_captured_scene`,...l,...n?{scene_key:n.key}:{},...d});return}let h=r==="edit"&&!this.previewed&&Ye(this.hass,s,this.selectEntityId)?.key===n?.key;this.send({type:`${P}/save_custom_effect`,...l,...n?{effect_key:n.key}:{},base:e.base,brightness:e.bri,speed:e.speed,...this.colourPayload(),...c,...d},!h)}async resetOverride(){let e=this.scene;if(!e)return;let t=this.scope==="global",n=t?this.defaultName:e.name||e.key,s=t?u("editor_reset_all_rooms_confirm",this.hass,{name:n}):e.global_customized?u("editor_reset_to_global_confirm",this.hass,{name:n}):u("editor_reset_room_confirm",this.hass,{name:n});if(!await gt(s,u("common_reset",this.hass),{lang:this.hass}))return;let r=Ye(this.hass,this.zid,this.selectEntityId)?.key===e.key,o={type:`${P}/save_zone_scene`,zone_id:this.zid,scene_key:e.key,scope:this.scope,reset:!0,...this.kind==="effect"?{apply:this.hasLights&&r&&!this.previewed}:{}};this.send(o,r&&this.kind!=="smart"&&!(this.kind==="effect"&&!this.previewed))}async removeScene(){let e=this.scene;if(!e)return;let t=e.name||e.key,n=u(e.kind==="saved"?"editor_delete_confirm":"editor_delete_all_rooms_confirm",this.hass,{name:t});await gt(n,u("common_delete",this.hass),{lang:this.hass})&&(e.kind==="saved"?this.send({type:`${P}/delete_captured_scene`,zone_id:this.zid,scene_key:e.key}):e.kind==="smart"?this.send({type:`${P}/delete_smart_scene`,zone_id:this.zid,scene_key:e.key}):e.kind==="effect"?this.send({type:`${P}/delete_custom_effect`,zone_id:this.zid,effect_key:e.key}):this.send({type:`${P}/delete_palette`,zone_id:this.zid,palette_id:e.key}))}async send(e,t=!1,n=null){if(!this.busy){this.busy=!0,this.timer!==null&&(clearTimeout(this.timer),this.timer=null),this.sync();try{let s=await this.hass.callWS(e);if(t&&this.hasLights){this.previewed&&await this.endPreview(!1);let r=n??s?.scene_key??s?.palette_id??s?.effect_key??this.scene?.key;r&&await this.start(r)}this._savedOrDeleted=!0,this.sheet?.close()}catch(s){Z(ee(s,this.hass)),this.busy=!1,this.sync()}}}async start(e){let t=(await Vr(this.zid,e,1500))?.scene_entity_id;try{t?await this.hass.callService("scene","turn_on",{},{entity_id:t}):this.selectEntityId&&await this.hass.callService(P,"activate_scene",{scene:e},{entity_id:this.selectEntityId})}catch(n){Z(ee(n,this.hass))}}};typeof customElements<"u"&&!customElements.get("scenic-zha-scene-editor")&&customElements.define("scenic-zha-scene-editor",Ot);async function bn(i,e,{scene:t=null,kind:n=null,back:s=null,mode:r=null,library:o=null,onSheet:l=null,isAlive:a=null}={}){typeof customElements<"u"&&!customElements.get("scenic-zha-scene-editor")&&customElements.define("scenic-zha-scene-editor",Ot);let c=document.createElement("scenic-zha-scene-editor");if(c.configure(i,e,t,n,s,{mode:r,library:o,onSheet:l,isAlive:a}),!await c.prepare())return null;let d=c.mode!=="new"&&c.own?Ke(u("common_delete",i),()=>{c.removeScene()},"var(--error-color, #db4437)"):null;d&&(d.style.marginRight="auto");let h=c._hasAnyOverride?Ke("",()=>{c.resetOverride()},"var(--error-color, #db4437)"):null;h&&(h.style.marginRight="auto");let p=Ke(u("common_cancel",i),async()=>{c.busy||c._isDirty()&&!await gt(u("editor_discard_confirm",i),u("common_discard",i),{lang:i})||(c._cancelledViaBtn=!0,c.sheet?.close(),c.back?.())}),m=Ke(c.saveLabel,()=>{c.save()}),f=[d,h,p,m].filter(v=>!!v),_=gn(f);c.bindFooter({buttons:f,saveBtn:m,resetBtn:h});let b=async()=>c.busy?!1:c._isDirty()?gt(u("editor_discard_confirm",i),u("common_discard",i),{lang:i}):!0,g=Le({title:c.sheetTitle,body:c,footer:_,wide:!0,beforeClose:b});return c.sheet=g,l?.(g),g.addEventListener("close",()=>{c.endPreview(!0),!c._savedOrDeleted&&!c._cancelledViaBtn&&g._dismissedByUser&&c.back?.()}),c.queuePreview(),g}var Kt=class extends G{static properties={view:{state:!0},chip:{state:!0},subChip:{state:!0},effectChip:{state:!0},searchOpen:{state:!0}};static styles=[Dt,Es,L`
       :host { display: block; }
       [hidden] { display: none !important; }
       .sheet-wrap { --hub-bg: color-mix(in srgb, var(--primary-text-color) 6%, var(--ha-card-background, var(--card-background-color, #fff))); --sbtn-bg: var(--hub-bg); }
@@ -5283,116 +828,14 @@
       .hub-card.wide-btn { width: 100%; min-height: 60px; flex-direction: row; align-items: center; justify-content: flex-start; gap: 12px; padding: 14px 16px; }
       /* Desktop-only scroll arrows in gallery carousel headers. */
       @media (prefers-reduced-motion: reduce) { .hub-card, .row, .ic-btn, .sbtn { transition: none !important; } }
-    `
-    ];
-    hass;
-    room;
-    zid;
-    initial;
-    rootView;
-    query;
-    onSheet;
-    isAlive;
-    libRes;
-    scenes;
-    paletteCategories;
-    effectCategories;
-    sheet;
-    closed;
-    lastHubKey;
-    galleryCarousels;
-    searchTimer;
-    initialScrollTop;
-    _cardCache;
-    _galRo;
-    _els;
-    constructor() {
-      super();
-      this.view = "hub";
-      this.chip = "all";
-      this.subChip = "all";
-      this.effectChip = "all";
-      this.searchOpen = false;
-      this.room = { zone_id: "", name: "" };
-      this.zid = "";
-      this.initial = /* @__PURE__ */ new Set();
-      this.rootView = "hub";
-      this.query = "";
-      this.onSheet = null;
-      this.isAlive = null;
-      this.libRes = null;
-      this.scenes = null;
-      this.paletteCategories = [];
-      this.effectCategories = [];
-      this.sheet = null;
-      this.closed = false;
-      this.lastHubKey = "gallery";
-      this.galleryCarousels = [];
-      this.searchTimer = null;
-      this.initialScrollTop = 0;
-      this._cardCache = /* @__PURE__ */ new Map();
-      this._galRo = null;
-      this._els = null;
-    }
-    configure(hass, room, initialState = {}) {
-      this.hass = hass;
-      this.room = room;
-      this.zid = String(room.zone_id);
-      this.initial = new Set((shared.data?.zone_scenes?.[this.zid] ?? []).map((s4) => s4.key));
-      this.view = initialState.view ?? "hub";
-      this.chip = initialState.chip ?? "all";
-      this.subChip = initialState.subChip ?? "all";
-      this.effectChip = initialState.effectChip ?? "all";
-      this.query = initialState.query ?? "";
-      this.searchOpen = Boolean(initialState.searchOpen) || Boolean(String(this.query).trim());
-      this.onSheet = initialState.onSheet ?? null;
-      this.isAlive = initialState.isAlive ?? null;
-      this.rootView = initialState.rootView || this.view;
-      this.libRes = initialState.libRes ?? null;
-      this.scenes = Array.isArray(this.libRes?.scenes) ? this.libRes.scenes : null;
-      this.paletteCategories = Array.isArray(this.libRes?.palette_categories) ? this.libRes.palette_categories : [];
-      this.effectCategories = Array.isArray(this.libRes?.effect_categories) ? this.libRes.effect_categories : [];
-      this.initialScrollTop = Number(initialState.scrollTop) || 0;
-    }
-    viewTitle() {
-      return this.view === "gallery" ? t3("add_scene_gallery", this.hass) : this.view === "effects" ? t3("add_scene_effects", this.hass) : t3("add_scene_title", this.hass);
-    }
-    onLibraryLoaded(res) {
-      if (this.closed) return;
-      this.libRes = res;
-      this.scenes = Array.isArray(res?.scenes) ? res.scenes : [];
-      this._cardCache.clear();
-      this.paletteCategories = Array.isArray(res?.palette_categories) ? res.palette_categories : [];
-      this.effectCategories = Array.isArray(res?.effect_categories) ? res.effect_categories : [];
-      if (!this._els) return;
-      if (this.view === "gallery") this.renderGallery();
-      else if (this.view === "effects") this.renderEffects();
-    }
-    markClosed() {
-      this.closed = true;
-      if (this.searchTimer !== null) {
-        clearTimeout(this.searchTimer);
-        this.searchTimer = null;
-      }
-      this._galRo?.disconnect();
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      if (this.searchTimer !== null) {
-        clearTimeout(this.searchTimer);
-        this.searchTimer = null;
-      }
-      this._galRo?.disconnect();
-    }
-    render() {
-      return b2`
+    `];hass;room;zid;initial;rootView;query;onSheet;isAlive;libRes;scenes;paletteCategories;effectCategories;sheet;closed;lastHubKey;galleryCarousels;searchTimer;initialScrollTop;_cardCache;_galRo;_els;constructor(){super(),this.view="hub",this.chip="all",this.subChip="all",this.effectChip="all",this.searchOpen=!1,this.room={zone_id:"",name:""},this.zid="",this.initial=new Set,this.rootView="hub",this.query="",this.onSheet=null,this.isAlive=null,this.libRes=null,this.scenes=null,this.paletteCategories=[],this.effectCategories=[],this.sheet=null,this.closed=!1,this.lastHubKey="gallery",this.galleryCarousels=[],this.searchTimer=null,this.initialScrollTop=0,this._cardCache=new Map,this._galRo=null,this._els=null}configure(e,t,n={}){this.hass=e,this.room=t,this.zid=String(t.zone_id),this.initial=new Set((S.data?.zone_scenes?.[this.zid]??[]).map(s=>s.key)),this.view=n.view??"hub",this.chip=n.chip??"all",this.subChip=n.subChip??"all",this.effectChip=n.effectChip??"all",this.query=n.query??"",this.searchOpen=!!n.searchOpen||!!String(this.query).trim(),this.onSheet=n.onSheet??null,this.isAlive=n.isAlive??null,this.rootView=n.rootView||this.view,this.libRes=n.libRes??null,this.scenes=Array.isArray(this.libRes?.scenes)?this.libRes.scenes:null,this.paletteCategories=Array.isArray(this.libRes?.palette_categories)?this.libRes.palette_categories:[],this.effectCategories=Array.isArray(this.libRes?.effect_categories)?this.libRes.effect_categories:[],this.initialScrollTop=Number(n.scrollTop)||0}viewTitle(){return this.view==="gallery"?u("add_scene_gallery",this.hass):this.view==="effects"?u("add_scene_effects",this.hass):u("add_scene_title",this.hass)}onLibraryLoaded(e){this.closed||(this.libRes=e,this.scenes=Array.isArray(e?.scenes)?e.scenes:[],this._cardCache.clear(),this.paletteCategories=Array.isArray(e?.palette_categories)?e.palette_categories:[],this.effectCategories=Array.isArray(e?.effect_categories)?e.effect_categories:[],this._els&&(this.view==="gallery"?this.renderGallery():this.view==="effects"&&this.renderEffects()))}markClosed(){this.closed=!0,this.searchTimer!==null&&(clearTimeout(this.searchTimer),this.searchTimer=null),this._galRo?.disconnect()}disconnectedCallback(){super.disconnectedCallback(),this.searchTimer!==null&&(clearTimeout(this.searchTimer),this.searchTimer=null),this._galRo?.disconnect()}render(){return y`
       <div class="sheet-wrap">
         <div class="topbar">
           <button
             type="button"
             class="ic-btn back-btn"
-            aria-label=${t3("common_back", this.hass)}
-            ?hidden=${this.view === this.rootView}
+            aria-label=${u("common_back",this.hass)}
+            ?hidden=${this.view===this.rootView}
             @click=${this._onBackClick}
           >
             <ha-icon icon="mdi:arrow-left"></ha-icon>
@@ -5401,30 +844,30 @@
           <button
             type="button"
             class="ic-btn search-btn"
-            aria-label=${t3("common_search", this.hass)}
-            ?hidden=${this.view !== "gallery"}
+            aria-label=${u("common_search",this.hass)}
+            ?hidden=${this.view!=="gallery"}
             @click=${this._onSearchToggle}
           >
             <ha-icon icon="mdi:magnify"></ha-icon>
           </button>
-          <button type="button" class="ic-btn close-btn" aria-label=${t3("common_close", this.hass)} @click=${this._onCloseClick}>
+          <button type="button" class="ic-btn close-btn" aria-label=${u("common_close",this.hass)} @click=${this._onCloseClick}>
             <ha-icon icon="mdi:close"></ha-icon>
           </button>
         </div>
-        <div class="view-hub" ?hidden=${this.view !== "hub"}>
+        <div class="view-hub" ?hidden=${this.view!=="hub"}>
           <div class="hero">
-            <h2 class="hero-title">${t3("add_scene_title", this.hass)}</h2>
+            <h2 class="hero-title">${u("add_scene_title",this.hass)}</h2>
             <p class="hero-sub"></p>
           </div>
           <div class="hub-grid"></div>
         </div>
-        <div class="view-gallery" ?hidden=${this.view !== "gallery"}>
-          <div class="hero"><h2 class="hero-title">${t3("add_scene_gallery", this.hass)}</h2></div>
+        <div class="view-gallery" ?hidden=${this.view!=="gallery"}>
+          <div class="hero"><h2 class="hero-title">${u("add_scene_gallery",this.hass)}</h2></div>
           <div class="q">
             <input
               type="search"
-              placeholder=${t3("add_scene_search_placeholder", this.hass)}
-              aria-label=${t3("common_search", this.hass)}
+              placeholder=${u("add_scene_search_placeholder",this.hass)}
+              aria-label=${u("common_search",this.hass)}
               autocomplete="off"
               @input=${this._onSearchInput}
             />
@@ -5433,1364 +876,202 @@
           <div class="chips subchips gal-subchips" hidden></div>
           <div class="gal gal-content"></div>
         </div>
-        <div class="view-effects" ?hidden=${this.view !== "effects"}>
+        <div class="view-effects" ?hidden=${this.view!=="effects"}>
           <div class="hero">
-            <h2 class="hero-title">${t3("add_scene_effects", this.hass)}</h2>
-            <p class="hero-sub">${t3("add_scene_effects_sub", this.hass)}</p>
+            <h2 class="hero-title">${u("add_scene_effects",this.hass)}</h2>
+            <p class="hero-sub">${u("add_scene_effects_sub",this.hass)}</p>
           </div>
           <div class="chips fx-chips" hidden></div>
           <div class="gal fx-content"></div>
         </div>
       </div>
-    `;
-    }
-    firstUpdated() {
-      const $2 = (sel) => this.renderRoot.querySelector(sel);
-      const els = {
-        backBtn: $2(".back-btn"),
-        searchBtn: $2(".search-btn"),
-        closeBtn: $2(".close-btn"),
-        hubView: $2(".view-hub"),
-        hubSub: $2(".view-hub .hero-sub"),
-        hubGrid: $2(".hub-grid"),
-        galView: $2(".view-gallery"),
-        qWrap: $2(".q"),
-        input: $2(".q input"),
-        galChips: $2(".gal-chips"),
-        galSubChips: $2(".gal-subchips"),
-        galContent: $2(".gal-content"),
-        fxView: $2(".view-effects"),
-        fxChips: $2(".fx-chips"),
-        fxContent: $2(".fx-content")
-      };
-      this._els = els;
-      els.hubSub.textContent = t3("add_scene_subtitle", this.hass, { room: this.room.name });
-      els.input.value = this.query;
-      freeScroll(els.galChips);
-      freeScroll(els.galSubChips);
-      freeScroll(els.fxChips);
-      for (const [key, label] of [
-        ["all", t3("add_scene_chip_all", this.hass)],
-        ["smart", t3("add_scene_chip_24hr", this.hass)],
-        ["static", t3("add_scene_chip_static", this.hass)],
-        ["dynamic", t3("add_scene_chip_dynamic", this.hass)]
-      ]) {
-        els.galChips.append(
-          chipButton(
-            label,
-            () => {
-              this.chip = key;
-              this.subChip = "all";
-              this.renderGallery();
-            },
-            { data: { chip: key } }
-          )
-        );
-      }
-      this._galRo = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.galleryCarousels.forEach((s4) => s4._syncScrollNav?.())) : null;
-      this._galRo?.observe(els.galContent);
-      this.setView(this.view);
-      if (this.initialScrollTop > 0 && this.parentElement) {
-        this.parentElement.scrollTop = this.initialScrollTop;
-        if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => {
-            if (!this.closed && this.parentElement) this.parentElement.scrollTop = this.initialScrollTop;
-          });
-        }
-      }
-    }
-    _onBackClick = () => {
-      this.setView("hub", { moveFocus: true });
-    };
-    _onCloseClick = () => {
-      this.sheet?.close();
-    };
-    _onSearchToggle = () => {
-      if (!this._els) return;
-      const { qWrap, input, searchBtn } = this._els;
-      if (qWrap.hidden) {
-        this.searchOpen = true;
-        if (!input.value.trim()) {
-          qWrap.hidden = false;
-          searchBtn.setAttribute("aria-pressed", "true");
-        } else {
-          this.renderGallery();
-        }
-        input.focus();
-      } else {
-        const hadQuery = Boolean(input.value.trim());
-        this.searchOpen = false;
-        input.value = "";
-        if (this.searchTimer !== null) {
-          clearTimeout(this.searchTimer);
-          this.searchTimer = null;
-        }
-        if (hadQuery) {
-          this.renderGallery();
-        } else {
-          qWrap.hidden = true;
-          searchBtn.setAttribute("aria-pressed", "false");
-        }
-      }
-    };
-    _onSearchInput = () => {
-      if (this.searchTimer !== null) clearTimeout(this.searchTimer);
-      this.searchTimer = setTimeout(() => {
-        this.searchTimer = null;
-        this.renderGallery();
-      }, 120);
-    };
-    _buildSceneByKey() {
-      const map = /* @__PURE__ */ new Map();
-      for (const sc of [...this.scenes || [], ...shared.data?.zone_scenes?.[this.zid] || []]) {
-        if (sc?.key) map.set(sc.key, sc);
-      }
-      return map;
-    }
-    _openNewEditor(kind, backState) {
-      const nextBack = { rootView: this.rootView, ...backState, onSheet: this.onSheet, isAlive: this.isAlive };
-      this.sheet?.close();
-      void openSceneEditor(this.hass, this.room, {
-        kind,
-        mode: "new",
-        library: this.libRes,
-        onSheet: this.onSheet,
-        isAlive: this.isAlive,
-        back: () => addSceneSheet(this.hass, this.room, nextBack)
-      });
-    }
-    _makeHubCard(label, visual, onClick) {
-      const btn = mk("button", { type: "button", className: "hub-card" }, visual, mk("span", { textContent: label }));
-      btn.addEventListener("click", onClick);
-      return btn;
-    }
-    renderHub() {
-      if (!this._els) return;
-      const trio = makeTrioDiscs("div");
-      const fxBadge = mk("span", { className: "fx-badge" }, haIcon("mdi:shimmer"));
-      const galleryCard = this._makeHubCard(t3("add_scene_gallery", this.hass), trio, () => this.setView("gallery", { moveFocus: true }));
-      galleryCard.dataset.hub = "gallery";
-      const effectsCard = this._makeHubCard(t3("add_scene_effects", this.hass), fxBadge, () => this.setView("effects", { moveFocus: true }));
-      effectsCard.dataset.hub = "effects";
-      this._els.hubGrid.replaceChildren(
-        galleryCard,
-        effectsCard,
-        this._makeHubCard(
-          t3("add_scene_new_dynamic", this.hass),
-          haIcon("mdi:animation-outline"),
-          () => this._openNewEditor("dynamic", { view: "hub", rootView: this.rootView, libRes: this.libRes })
-        ),
-        this._makeHubCard(
-          t3("add_scene_new_static", this.hass),
-          haIcon("mdi:pencil"),
-          () => this._openNewEditor("static", { view: "hub", rootView: this.rootView, libRes: this.libRes })
-        ),
-        this._makeHubCard(
-          t3("add_scene_new_effect", this.hass),
-          haIcon("mdi:auto-fix"),
-          () => this._openNewEditor("effect", { view: "hub", rootView: this.rootView, libRes: this.libRes })
-        ),
-        this._makeHubCard(
-          t3("add_scene_new_24hr", this.hass),
-          haIcon("mdi:sun-clock"),
-          () => this._openNewEditor("smart", { view: "hub", rootView: this.rootView, libRes: this.libRes })
-        ),
-        this._makeHubCard(
-          t3("add_scene_save_current", this.hass),
-          haIcon("mdi:camera-outline"),
-          () => this._openNewEditor("saved", { view: "hub", rootView: this.rootView, libRes: this.libRes })
-        )
-      );
-    }
-    _currentBackState() {
-      return {
-        view: this.view,
-        rootView: this.rootView,
-        chip: this.chip,
-        subChip: this.subChip,
-        effectChip: this.effectChip,
-        query: this._els?.input.value ?? this.query,
-        searchOpen: this.searchOpen,
-        libRes: this.libRes,
-        scrollTop: this.parentElement?.scrollTop || 0
-      };
-    }
-    _makeSceneCard(scene, { showPresets = false, sceneByKey = null } = {}) {
-      const row = mk("button", { type: "button", className: "row" });
-      row.dataset.key = scene.key;
-      const imgUrl = sceneImageUrl(scene);
-      const icon = sceneIcon(scene);
-      if (imgUrl) {
-        row.innerHTML = `<span class="card-scrim"></span><span class="lbl"></span>`;
-        const imgProps = { className: "sw-img", alt: "" };
-        if (!decodedSceneImages.has(imgUrl)) {
-          imgProps.loading = "lazy";
-          imgProps.decoding = "async";
-        }
-        const img = mk("img", imgProps);
-        row.classList.add("has-photo");
-        img.addEventListener("load", () => decodedSceneImages.add(imgUrl), { once: true });
-        img.addEventListener(
-          "error",
-          () => {
-            img.remove();
-            row.classList.remove("has-photo");
-            if (!row.querySelector(".card-med")) {
-              const ic = haIcon(icon);
-              ic.className = "card-ic";
-              row.insertBefore(mk("span", { className: "card-med" }, ic), row.querySelector(".lbl"));
-            }
-          },
-          { once: true }
-        );
-        img.src = imgUrl;
-        row.prepend(img);
-      } else {
-        row.innerHTML = `<span class="card-scrim"></span><span class="card-med"><ha-icon class="card-ic"></ha-icon></span><span class="lbl"></span>`;
-        row.querySelector(".card-ic")?.setAttribute("icon", icon);
-        if (scene.kind === "smart" && sceneByKey) {
-          const stops = smartCardSlotStops(scene, sceneByKey);
-          if (stops.length >= 2) {
-            row.classList.add("has-strips");
-            const strips = mk(
-              "span",
-              { className: "smart-strips" },
-              ...stops.map((stop) => {
-                const pane = mk("span");
-                pane.style.background = `${sceneLook(stop.colours, { bri: stop.bri })["--wash"]}, var(--ha-card-background, var(--card-background-color, #fff))`;
-                return pane;
-              })
-            );
-            row.prepend(strips);
-          }
-        }
-      }
-      if (scene.kind === "smart") row.append(mk("span", { className: "badge-24h", textContent: t3("add_scene_badge_24h", this.hass) }));
-      if (showPresets && scene.kind === "effect" && Array.isArray(scene.presets) && scene.presets.length > 1) {
-        row.append(
-          mk(
-            "span",
-            { className: "fx-dots" },
-            ...scene.presets.slice(0, 4).map((p4) => {
-              const dot = mk("span", { className: "fx-dot" });
-              dot.style.background = `rgb(${rawEffectChip(p4).join(", ")})`;
-              return dot;
-            })
-          )
-        );
-      }
-      const lbl = row.querySelector(".lbl");
-      if (lbl) lbl.textContent = scene.name || scene.key;
-      for (const [name, value] of Object.entries(
-        sceneLook(sceneColours(scene), { raw: scene.kind === "effect", bri: sceneBri(scene) })
-      )) {
-        row.style.setProperty(name, value);
-      }
-      row.addEventListener("click", () => {
-        const savedState = { ...this._currentBackState(), onSheet: this.onSheet, isAlive: this.isAlive };
-        this.sheet?.close();
-        void openSceneEditor(this.hass, this.room, {
-          scene,
-          mode: "add",
-          library: this.libRes,
-          onSheet: this.onSheet,
-          isAlive: this.isAlive,
-          back: () => addSceneSheet(this.hass, this.room, savedState)
-        });
-      });
-      return row;
-    }
-    _getSceneCard(scene, opts = {}, used = null) {
-      const baseKey = `${scene.key}:${opts.showPresets ? 1 : 0}`;
-      let cacheKey = baseKey;
-      if (used) {
-        let n5 = 0;
-        while (used.has(cacheKey)) cacheKey = `${baseKey}#${++n5}`;
-        used.add(cacheKey);
-      }
-      let row = this._cardCache.get(cacheKey);
-      if (!row) {
-        row = this._makeSceneCard(scene, opts);
-        this._cardCache.set(cacheKey, row);
-      }
-      return row;
-    }
-    _subChipLabel(key, fallback) {
-      if (key === "all") return t3("common_all", this.hass);
-      if (key === "__custom__") return t3("common_custom", this.hass);
-      return fallback;
-    }
-    _sectionTitle(key, fallback) {
-      if (key === "smart" || key === "all_day") return t3("lib_all_day_scenes", this.hass);
-      if (key === "custom_smart") return t3("lib_custom_24hr", this.hass);
-      if (key === "defaults") return t3("lib_defaults", this.hass);
-      if (key === "custom_static") return t3("lib_custom_static", this.hass);
-      if (key === "custom_dynamic" || key === "custom" || key === "__custom__") return t3("common_custom", this.hass);
-      if (key === "__other__") return t3("add_scene_effects", this.hass);
-      return fallback;
-    }
-    renderGallery() {
-      if (!this._els) return;
-      const { input, qWrap, searchBtn, galSubChips, galChips, galContent } = this._els;
-      const q = input.value.trim().toLowerCase();
-      qWrap.hidden = !(this.searchOpen || q);
-      searchBtn.setAttribute("aria-pressed", String(!qWrap.hidden));
-      const available = this.scenes ? groupLibraryScenes(this.scenes, this.initial).filter((s4) => s4.kind !== "effect") : [];
-      const sceneByKey = this.scenes ? this._buildSceneByKey() : null;
-      const subItems = subCategoriesForSplit(this.chip, available, this.paletteCategories);
-      if (this.subChip !== "all" && !subItems.some(([k2]) => k2 === this.subChip)) this.subChip = "all";
-      galSubChips.hidden = this.chip !== "dynamic" || subItems.length <= 1;
-      galSubChips.replaceChildren(
-        ...subItems.map(
-          ([key, label]) => chipButton(
-            this._subChipLabel(key, label),
-            () => {
-              this.subChip = key;
-              this.renderGallery();
-            },
-            { pressed: key === this.subChip, data: { subchip: key } }
-          )
-        )
-      );
-      galChips.querySelectorAll(".chip").forEach((el) => {
-        el.setAttribute("aria-pressed", String(el.dataset.chip === this.chip));
-      });
-      const used = /* @__PURE__ */ new Set();
-      const flatMode = Boolean(q) || this.chip === "dynamic" && this.subChip !== "all";
-      if (flatMode) {
-        this.galleryCarousels = [];
-        const found = available.filter(
-          (s4) => (this.chip === "all" || librarySceneSplit(s4) === this.chip) && matchesSubCategory(s4, this.chip, this.subChip) && matchesLibrarySearch(s4, q)
-        );
-        if (!this.scenes) {
-          galContent.replaceChildren();
-          return;
-        }
-        if (!found.length) {
-          galContent.replaceChildren(mk("div", { className: "empty", textContent: t3("add_scene_no_matching_scenes", this.hass) }));
-          return;
-        }
-        galContent.replaceChildren(
-          mk("div", { className: "grid-2" }, ...found.map((s4) => this._getSceneCard(s4, { sceneByKey }, used)))
-        );
-        return;
-      }
-      const sections = buildGallerySections(available, this.paletteCategories, { chip: this.chip });
-      if (!this.scenes) {
-        this.galleryCarousels = [];
-        galContent.replaceChildren();
-        return;
-      }
-      if (!sections.length) {
-        this.galleryCarousels = [];
-        galContent.replaceChildren(mk("div", { className: "empty", textContent: t3("add_scene_no_matching_scenes", this.hass) }));
-        return;
-      }
-      const carousels = [];
-      galContent.replaceChildren(
-        ...sections.map((section) => {
-          const cards = section.scenes.map((s4) => this._getSceneCard(s4, { sceneByKey }, used));
-          const { wrap, strip } = gallerySection(this._sectionTitle(section.key, section.title), cards, {
-            carousel: section.carousel,
-            lang: this.hass
-          });
-          if (strip) carousels.push(strip);
-          return wrap;
-        })
-      );
-      this.galleryCarousels = carousels;
-      if (carousels.length && typeof requestAnimationFrame === "function") {
-        requestAnimationFrame(() => carousels.forEach((s4) => s4._syncScrollNav?.()));
-      }
-    }
-    renderEffects() {
-      if (!this._els) return;
-      const { fxChips, fxContent } = this._els;
-      const available = this.scenes ? groupLibraryScenes(this.scenes, this.initial).filter((s4) => s4.kind === "effect") : [];
-      const subItems = subCategoriesForSplit("effect", available, this.paletteCategories, this.effectCategories);
-      if (this.effectChip !== "all" && !subItems.some(([k2]) => k2 === this.effectChip)) this.effectChip = "all";
-      fxChips.hidden = subItems.length <= 1;
-      fxChips.replaceChildren(
-        ...subItems.map(
-          ([key, label]) => chipButton(
-            this._subChipLabel(key, label),
-            () => {
-              this.effectChip = key;
-              this.renderEffects();
-            },
-            { pressed: key === this.effectChip, data: { fxchip: key } }
-          )
-        )
-      );
-      const allSections = buildEffectSections(available, this.effectCategories);
-      const filtered = this.effectChip === "all" ? allSections : allSections.filter((sec) => sec.key === this.effectChip);
-      const used = /* @__PURE__ */ new Set();
-      const nodes = [];
-      if (this.scenes && !filtered.length) {
-        nodes.push(
-          mk("div", {
-            className: "empty",
-            textContent: t3(available.length ? "add_scene_no_matching_effects" : "add_scene_all_effects_in_room", this.hass)
-          })
-        );
-      } else {
-        for (const section of filtered) {
-          const cards = section.scenes.map((s4) => this._getSceneCard(s4, { showPresets: true }, used));
-          nodes.push(gallerySection(this._sectionTitle(section.key, section.title), cards, { lang: this.hass }).wrap);
-        }
-      }
-      const newFxBtn = this._makeHubCard(
-        t3("add_scene_new_effect", this.hass),
-        haIcon("mdi:auto-fix"),
-        () => this._openNewEditor("effect", {
-          view: "effects",
-          rootView: this.rootView,
-          effectChip: this.effectChip,
-          libRes: this.libRes,
-          scrollTop: this.parentElement?.scrollTop || 0
-        })
-      );
-      newFxBtn.classList.add("wide-btn");
-      nodes.push(mk("div", { className: "fx-new" }, newFxBtn));
-      fxContent.replaceChildren(...nodes);
-    }
-    setView(next, { moveFocus = false } = {}) {
-      this.view = next;
-      if (next === "gallery" || next === "effects") this.lastHubKey = next;
-      this.sheet?.setWide?.(next !== "hub");
-      this.sheet?._dialog?.setAttribute("aria-label", this.viewTitle());
-      if (!this._els) return;
-      const { backBtn, searchBtn, hubView, galView, fxView, hubGrid, closeBtn } = this._els;
-      backBtn.hidden = next === this.rootView;
-      searchBtn.hidden = next !== "gallery";
-      hubView.hidden = next !== "hub";
-      galView.hidden = next !== "gallery";
-      fxView.hidden = next !== "effects";
-      if (this.parentElement) this.parentElement.scrollTop = 0;
-      if (next === "hub") this.renderHub();
-      else if (next === "gallery") this.renderGallery();
-      else this.renderEffects();
-      if (moveFocus) {
-        if (next === "hub") {
-          (hubGrid.querySelector(`[data-hub="${this.lastHubKey}"]`) || closeBtn).focus();
-        } else {
-          (!backBtn.hidden ? backBtn : closeBtn).focus();
-        }
-      }
-    }
-  };
-  if (typeof customElements !== "undefined" && !customElements.get("scenic-zha-add-scene")) {
-    customElements.define("scenic-zha-add-scene", ScenicZhaAddScene);
-  }
-  function addSceneSheet(hass, room, initialState = {}) {
-    if (typeof customElements !== "undefined" && !customElements.get("scenic-zha-add-scene")) {
-      customElements.define("scenic-zha-add-scene", ScenicZhaAddScene);
-    }
-    const el = document.createElement("scenic-zha-add-scene");
-    el.configure(hass, room, initialState);
-    const sheet = openSheet({ title: "", label: el.viewTitle(), body: el, footer: null, wide: el.view !== "hub" });
-    el.sheet = sheet;
-    sheet.addEventListener("close", () => el.markClosed());
-    if (!el.libRes) {
-      hass.callWS({ type: `${DOMAIN}/library`, zone_id: el.zid }).then(
-        (res) => el.onLibraryLoaded(res),
-        (err) => {
-          if (!el.closed) toast(errorText(err, hass));
-        }
-      );
-    }
-    initialState.onSheet?.(sheet);
-    return sheet;
-  }
-
-  // frontend/src/base-card.ts
-  var ScenicZhaCard = class extends i4 {
-    static properties = {
-      _config: { state: true }
-    };
-    _hass;
-    _seen;
-    _watchIds;
-    constructor() {
-      super();
-      this._config = null;
-      this._hass = null;
-      this._seen = null;
-      this._watchIds = null;
-    }
-    setConfig(config) {
-      this._validate(config);
-      this._config = config;
-      this._seen = null;
-      this._watchIds = null;
-      this.requestUpdate();
-    }
-    get hass() {
-      return this._hass;
-    }
-    set hass(hass) {
-      const prev = this._hass;
-      this._hass = hass;
-      this._onHass(hass, prev);
-      if (!this._config || !hass) return;
-      const ids = this._watchIds = this._watchIds ?? this._watching();
-      if (statesChanged(this, hass, ids) || hass.language !== prev?.language || hass.locale?.language !== prev?.locale?.language) {
-        this.requestUpdate("hass", prev);
-      }
-    }
-    _validate(_config) {
-    }
-    _watching() {
-      return [];
-    }
-    _onHass(_hass, _prev) {
-    }
-    getGridOptions() {
-      return { columns: "full", rows: "auto" };
-    }
-    getCardSize() {
-      return 1;
-    }
-    refreshShared() {
-      this.requestUpdate();
-    }
-  };
-
-  // node_modules/lit-html/directive.js
-  /**
-   * @license
-   * Copyright 2017 Google LLC
-   * SPDX-License-Identifier: BSD-3-Clause
-   */
-  var t4 = { ATTRIBUTE: 1, CHILD: 2, PROPERTY: 3, BOOLEAN_ATTRIBUTE: 4, EVENT: 5, ELEMENT: 6 };
-  var e4 = (t6) => (...e5) => ({ _$litDirective$: t6, values: e5 });
-  var i5 = class {
-    constructor(t6) {
-    }
-    get _$AU() {
-      return this._$AM._$AU;
-    }
-    _$AT(t6, e5, i7) {
-      this._$Ct = t6, this._$AM = e5, this._$Ci = i7;
-    }
-    _$AS(t6, e5) {
-      return this.update(t6, e5);
-    }
-    update(t6, e5) {
-      return this.render(...e5);
-    }
-  };
-
-  // node_modules/lit-html/directive-helpers.js
-  /**
-   * @license
-   * Copyright 2020 Google LLC
-   * SPDX-License-Identifier: BSD-3-Clause
-   */
-  var { I: t5 } = j;
-  var r4 = (o6) => void 0 === o6.strings;
-  var m2 = {};
-  var p3 = (o6, t6 = m2) => o6._$AH = t6;
-
-  // node_modules/lit-html/directives/live.js
-  /**
-   * @license
-   * Copyright 2020 Google LLC
-   * SPDX-License-Identifier: BSD-3-Clause
-   */
-  var l3 = e4(class extends i5 {
-    constructor(r5) {
-      if (super(r5), r5.type !== t4.PROPERTY && r5.type !== t4.ATTRIBUTE && r5.type !== t4.BOOLEAN_ATTRIBUTE) throw Error("The `live` directive is not allowed on child or event bindings");
-      if (!r4(r5)) throw Error("`live` bindings can only contain a single expression");
-    }
-    render(r5) {
-      return r5;
-    }
-    update(i7, [t6]) {
-      if (t6 === E || t6 === A) return t6;
-      const o6 = i7.element, l4 = i7.name;
-      if (i7.type === t4.PROPERTY) {
-        if (t6 === o6[l4]) return E;
-      } else if (i7.type === t4.BOOLEAN_ATTRIBUTE) {
-        if (!!t6 === o6.hasAttribute(l4)) return E;
-      } else if (i7.type === t4.ATTRIBUTE && o6.getAttribute(l4) === t6 + "") return E;
-      return p3(i7), t6;
-    }
-  });
-
-  // node_modules/lit-html/directives/style-map.js
-  /**
-   * @license
-   * Copyright 2018 Google LLC
-   * SPDX-License-Identifier: BSD-3-Clause
-   */
-  var n4 = "important";
-  var i6 = " !" + n4;
-  var o5 = e4(class extends i5 {
-    constructor(t6) {
-      if (super(t6), t6.type !== t4.ATTRIBUTE || "style" !== t6.name || t6.strings?.length > 2) throw Error("The `styleMap` directive must be used in the `style` attribute and must be the only part in the attribute.");
-    }
-    render(t6) {
-      return Object.keys(t6).reduce((e5, r5) => {
-        const s4 = t6[r5];
-        return null == s4 ? e5 : e5 + `${r5 = r5.includes("-") ? r5 : r5.replace(/(?:^(webkit|moz|ms|o)|)(?=[A-Z])/g, "-$&").toLowerCase()}:${s4};`;
-      }, "");
-    }
-    update(e5, [r5]) {
-      const { style: s4 } = e5.element;
-      if (void 0 === this.ft) return this.ft = new Set(Object.keys(r5)), this.render(r5);
-      for (const t6 of this.ft) null == r5[t6] && (this.ft.delete(t6), t6.includes("-") ? s4.removeProperty(t6) : s4[t6] = null);
-      for (const t6 in r5) {
-        const e6 = r5[t6];
-        if (null != e6) {
-          this.ft.add(t6);
-          const r6 = "string" == typeof e6 && e6.endsWith(i6);
-          t6.includes("-") || r6 ? s4.setProperty(t6, r6 ? e6.slice(0, -11) : e6, r6 ? n4 : "") : s4[t6] = e6;
-        }
-      }
-      return E;
-    }
-  });
-
-  // frontend/src/light-bar-math.ts
-  var PROP_TOLERANCE = 4;
-  var DRAG_STRAGGLER_MS = 800;
-  function pctToBri(pct, signify) {
-    const clamped = Math.max(1, Math.min(100, Math.round(pct)));
-    if (clamped <= 1 && signify) return 2;
-    const minBri = signify ? 2 : 3;
-    return Math.max(minBri, Math.min(255, Math.round(clamped * 255 / 100)));
-  }
-  function scaleBrightnessProportional(entries, targetPct) {
-    const out = /* @__PURE__ */ new Map();
-    if (!entries.length) return out;
-    const clampedPct = Math.max(1, Math.min(100, Math.round(targetPct)));
-    if (clampedPct <= 1) {
-      for (const entry of entries) out.set(entry.id, entry.minBri);
-      return out;
-    }
-    if (clampedPct >= 100) {
-      for (const entry of entries) out.set(entry.id, 255);
-      return out;
-    }
-    const items = entries.map(
-      ({ id, baseBri, minBri }) => ({
-        id,
-        minBri,
-        base: Math.max(minBri, Math.min(255, Number.isFinite(baseBri) ? baseBri : minBri)),
-        pinned: null
-      })
-    );
-    const minSum = items.reduce((sum, item) => sum + item.minBri, 0);
-    const maxSum = items.length * 255;
-    const baseSum = items.reduce((sum, item) => sum + item.base, 0);
-    const targetSum = Math.max(minSum, Math.min(maxSum, items.length * clampedPct * 255 / 100));
-    const scalingUp = targetSum >= baseSum;
-    let remTarget = targetSum;
-    let remBase = baseSum;
-    for (let iter = 0; iter <= items.length; iter++) {
-      let pinnedSum = 0;
-      let freeBaseSum = 0;
-      const free = [];
-      for (const item of items) {
-        if (item.pinned != null) {
-          pinnedSum += item.pinned;
-        } else {
-          freeBaseSum += item.base;
-          free.push(item);
-        }
-      }
-      remTarget = targetSum - pinnedSum;
-      remBase = freeBaseSum;
-      if (!free.length || freeBaseSum <= 0) break;
-      let changed = false;
-      for (const item of free) {
-        const scaled = remTarget * item.base / remBase;
-        if (scalingUp && scaled >= 255) {
-          item.pinned = 255;
-          changed = true;
-        } else if (!scalingUp && scaled <= item.minBri) {
-          item.pinned = item.minBri;
-          changed = true;
-        }
-      }
-      if (!changed) break;
-    }
-    for (const item of items) {
-      const raw = item.pinned != null ? item.pinned : remBase > 0 ? remTarget * item.base / remBase : item.minBri;
-      out.set(item.id, Math.max(item.minBri, Math.min(255, Math.round(raw))));
-    }
-    return out;
-  }
-  function roomTileSubtitle(s4, { house = false, lang = "en" } = {}) {
-    if (s4?.unavailable) return s4.unresponsive ? t3("state_not_responding", lang) : t3("state_unavailable", lang);
-    const offlineCount = s4?.offlineCount ?? 0;
-    const offlineNote = s4?.useGroupCounts && offlineCount > 0 ? t3("state_n_offline", lang, { n: offlineCount }) : null;
-    if (!s4?.shownOn) {
-      const base = house && s4?.useGroupCounts ? t3("state_all_lights_off", lang) : t3("state_off", lang);
-      return [base, offlineNote].filter(Boolean).join(" · ");
-    }
-    const level = s4.dragged != null ? s4.dragged : s4.pct;
-    const onCount = s4.onCount ?? 0;
-    const availCount = s4.availCount ?? 0;
-    const prefix = house && s4.useGroupCounts && !s4.scene ? onCount > 0 && availCount > 0 ? t3("state_n_of_total_on", lang, { n: onCount, total: availCount }) : t3("state_on", lang) : s4.scene?.name || null;
-    const main = [prefix, level ? `${level}%` : null].filter(Boolean).join(" · ") || t3("state_on", lang);
-    return [main, offlineNote].filter(Boolean).join(" · ");
-  }
-  function memberSignify(config, id) {
-    const meta = config.member_meta;
-    if (meta && Object.prototype.hasOwnProperty.call(meta, id)) return Boolean(meta[id]?.signify);
-    return Boolean(config.has_signify);
-  }
-  function memberDimmable(config, id, state) {
-    const meta = config.member_meta;
-    if (meta && Object.prototype.hasOwnProperty.call(meta, id) && !meta[id]?.dimmable) return false;
-    if (state?.state === "on") return typeof state.attributes?.brightness === "number";
-    const modes = state?.attributes?.supported_color_modes;
-    if (Array.isArray(modes) && modes.length && modes.every((m3) => m3 === "onoff")) return false;
-    return true;
-  }
-  function memberMinBri(config, id, baseBri) {
-    if (memberSignify(config, id)) return 2;
-    return Math.min(3, Math.max(1, Math.round(Number.isFinite(baseBri) ? baseBri : 3)));
-  }
-  function computeLightSnapshot(entityId, memberIds, states, isUnresponsive = isLampUnresponsive) {
-    const entityState = states?.[entityId];
-    const memberEntries = memberIds ? memberIds.map((id) => {
-      const state = states?.[id];
-      const unavail = isStateUnavailable(state);
-      const unresp = !unavail && isUnresponsive(id, state);
-      return { id, state, unavailable: unavail, unresponsive: unresp, offline: unavail || unresp };
-    }) : [];
-    const memberStates = memberEntries.map((m3) => m3.state).filter((s4) => Boolean(s4));
-    const useGroupCounts = memberIds !== null && memberStates.length > 0;
-    const availableMembers = useGroupCounts ? memberEntries.filter((m3) => !m3.offline).map((m3) => m3.state).filter((s4) => Boolean(s4)) : [];
-    const offlineMembers = useGroupCounts ? memberEntries.filter((m3) => m3.offline) : [];
-    const entityUnavail = isStateUnavailable(entityState);
-    const entityUnresp = !entityUnavail && !useGroupCounts && isUnresponsive(entityId, entityState);
-    const onMembers = useGroupCounts ? availableMembers.filter((s4) => s4.state === "on") : !entityUnavail && !entityUnresp && entityState?.state === "on" && entityState ? [entityState] : [];
-    const unavailable = useGroupCounts ? availableMembers.length === 0 || entityUnavail : entityUnavail || entityUnresp;
-    const unresponsive = useGroupCounts ? unavailable && !entityUnavail && offlineMembers.length > 0 && offlineMembers.every((m3) => m3.unresponsive) : entityUnresp;
-    const actualOn = !unavailable && (useGroupCounts ? onMembers.length > 0 : entityState?.state === "on");
-    return {
-      entityState,
-      memberStates,
-      availableMembers,
-      useGroupCounts,
-      onMembers,
-      unavailable,
-      unresponsive,
-      offlineCount: useGroupCounts ? offlineMembers.length : unavailable ? 1 : 0,
-      totalCount: useGroupCounts ? memberEntries.length : 1,
-      actualOn
-    };
-  }
-  function canReusePropBase(prop, onDim, selectState, now) {
-    if (!prop || prop.selectState !== selectState) return false;
-    if (prop.baseline.size !== onDim.length || !onDim.every(({ id }) => prop.baseline.has(id))) return false;
-    const fresh = now - prop.at <= PENDING_MS;
-    for (const { id, bri } of onDim) {
-      const want = prop.sent.get(id);
-      if (want !== void 0 && Math.abs(bri - want) <= PROP_TOLERANCE) continue;
-      const prior = prop.prior.get(id) || [];
-      if (!prop.reported.has(id) && fresh && prior.some((v2) => Math.abs(bri - v2) <= PROP_TOLERANCE)) continue;
-      return false;
-    }
-    return true;
-  }
-  function bucketByBri(ids, targets) {
-    const byBri = /* @__PURE__ */ new Map();
-    for (const id of ids) {
-      const brightness = targets.get(id);
-      if (brightness === void 0) continue;
-      let bucket = byBri.get(brightness);
-      if (!bucket) {
-        bucket = [];
-        byBri.set(brightness, bucket);
-      }
-      bucket.push(id);
-    }
-    return [...byBri.entries()].map(([brightness, entityIds]) => ({ brightness, entityIds }));
-  }
-  function groupBrightnessTargets(config, states, pct, options = {}) {
-    const clampedPct = Math.max(1, Math.min(100, Math.round(pct)));
-    const members = Array.isArray(config.member_entities) && config.member_entities.length ? config.member_entities : null;
-    const offlineCheck = options.isOffline ?? isLightOffline;
-    const now = options.now ?? Date.now();
-    if (!members) {
-      if (offlineCheck(config.entity, states?.[config.entity])) return { kind: "noop" };
-      const brightness = pctToBri(clampedPct, Boolean(config.has_signify));
-      return {
-        kind: "single",
-        clampedPct,
-        entityId: config.entity,
-        brightness,
-        watch: [config.entity],
-        watchTargets: /* @__PURE__ */ new Map([[config.entity, brightness]]),
-        propBase: null
-      };
-    }
-    const availableMembers = members.filter((id) => !offlineCheck(id, states?.[id]));
-    if (!availableMembers.length) return { kind: "noop" };
-    const onDim = [];
-    for (const id of members) {
-      const state = states?.[id];
-      if (!offlineCheck(id, state) && state?.state === "on" && memberDimmable(config, id, state) && typeof state.attributes?.brightness === "number") {
-        onDim.push({ id, bri: state.attributes.brightness });
-      }
-    }
-    const selectState = config.select_entity_id ? states?.[config.select_entity_id]?.state ?? null : null;
-    if (!options.pending && onDim.length > 0) {
-      const reuse = canReusePropBase(options.propBase, onDim, selectState, now);
-      const prevProp = reuse ? options.propBase ?? null : null;
-      const baseline = prevProp ? prevProp.baseline : new Map(onDim.map(({ id, bri }) => [id, bri]));
-      const minBris = prevProp ? prevProp.minBris : new Map(onDim.map(({ id, bri }) => [id, memberMinBri(config, id, bri)]));
-      const entries = onDim.map(({ id }) => ({
-        id,
-        baseBri: baseline.get(id) ?? minBris.get(id) ?? 3,
-        minBri: minBris.get(id) ?? 3
-      }));
-      const targets2 = scaleBrightnessProportional(entries, clampedPct);
-      const alreadyAtTarget = (id, bri) => {
-        const target = targets2.get(id);
-        if (bri !== target) return false;
-        if (!prevProp) return true;
-        return prevProp.reported.has(id) || prevProp.sent.get(id) === target;
-      };
-      const prior = new Map(
-        onDim.map(({ id, bri }) => {
-          const prevSent = prevProp?.sent.get(id);
-          const vals = prevProp ? [...prevProp.prior.get(id) || [], ...prevSent !== void 0 ? [prevSent] : [], bri] : [bri];
-          return [id, [...new Set(vals)]];
-        })
-      );
-      const reported = new Set(onDim.filter(({ id, bri }) => alreadyAtTarget(id, bri)).map(({ id }) => id));
-      const nextPropBase = {
-        baseline,
-        minBris,
-        sent: targets2,
-        prior,
-        reported,
-        selectState,
-        at: now
-      };
-      const changed = onDim.filter(({ id, bri }) => !alreadyAtTarget(id, bri));
-      if (!changed.length) {
-        return { kind: "noop", propBase: nextPropBase };
-      }
-      const uniqueTargets = new Set(targets2.values());
-      if (onDim.length === availableMembers.length && uniqueTargets.size === 1) {
-        const brightness = [...uniqueTargets][0];
-        return {
-          kind: "single",
-          clampedPct,
-          entityId: config.entity,
-          brightness,
-          watch: [config.entity],
-          watchTargets: /* @__PURE__ */ new Map([[config.entity, brightness]]),
-          propBase: nextPropBase
-        };
-      }
-      const ids = changed.map(({ id }) => id);
-      return {
-        kind: "grouped",
-        clampedPct,
-        ids,
-        targets: targets2,
-        groups: bucketByBri(ids, targets2),
-        propBase: nextPropBase
-      };
-    }
-    const availDim = availableMembers.filter((id) => memberDimmable(config, id, states?.[id]));
-    if (availDim.length === availableMembers.length || !availDim.length) {
-      const brightness = pctToBri(clampedPct, Boolean(config.has_signify));
-      const watchTargets = availDim.length ? /* @__PURE__ */ new Map([[config.entity, brightness]]) : /* @__PURE__ */ new Map();
-      return {
-        kind: "single",
-        clampedPct,
-        entityId: config.entity,
-        brightness,
-        watch: [config.entity],
-        watchTargets,
-        propBase: null
-      };
-    }
-    const targets = new Map(availDim.map((id) => [id, pctToBri(clampedPct, memberSignify(config, id))]));
-    return {
-      kind: "grouped",
-      clampedPct,
-      ids: availDim,
-      targets,
-      groups: bucketByBri(availDim, targets),
-      propBase: null
-    };
-  }
-
-  // frontend/src/light-picker-math.ts
-  var CT_ONLY_EFFECTS = ["candle", "sparkle", "glisten"];
-  var ALL_EFFECT_KEYS = [
-    "candle",
-    "fire",
-    "glisten",
-    "sparkle",
-    "underwater",
-    "cosmos",
-    "sunbeam",
-    "enchant",
-    "prism",
-    "opal"
-  ];
-  var EFFECT_META = {
-    candle: { name: "Candle", icon: EFFECT_ICONS.candle },
-    fire: { name: "Fireplace", icon: EFFECT_ICONS.fire },
-    glisten: { name: "Glisten", icon: EFFECT_ICONS.glisten },
-    sparkle: { name: "Sparkle", icon: EFFECT_ICONS.sparkle },
-    underwater: { name: "Underwater", icon: EFFECT_ICONS.underwater },
-    cosmos: { name: "Cosmos", icon: EFFECT_ICONS.cosmos },
-    sunbeam: { name: "Sunbeam", icon: EFFECT_ICONS.sunbeam },
-    enchant: { name: "Enchant", icon: EFFECT_ICONS.enchant },
-    prism: { name: "Prism", icon: EFFECT_ICONS.prism },
-    opal: { name: "Opal", icon: EFFECT_ICONS.opal }
-  };
-  var COLOR_MODES = ["hs", "xy", "rgb", "rgbw", "rgbww"];
-  var KELVIN_QUICK_PRESETS = [
-    [1e3, "Ember"],
-    [1500, "Candle"],
-    [2e3, "Warm"],
-    [2700, "Soft"],
-    [3500, "Neutral"],
-    [4500, "Bright"],
-    [6500, "Daylight"],
-    [12e3, "Sky"],
-    [2e4, "Ice"]
-  ];
-  var COLOR_QUICK_SWATCHES = [
-    { name: "Red", hs: [0, 96] },
-    { name: "Coral", hs: [16, 85] },
-    { name: "Amber", hs: [38, 92] },
-    { name: "Mint", hs: [152, 72] },
-    { name: "Cyan", hs: [188, 86] },
-    { name: "Azure", hs: [220, 88] },
-    { name: "Violet", hs: [272, 82] },
-    { name: "Magenta", hs: [318, 84] }
-  ];
-  var EFFECT_NAME_KEYS = {
-    candle: "effect_candle",
-    fire: "effect_fire",
-    glisten: "effect_glisten",
-    sparkle: "effect_sparkle",
-    underwater: "effect_underwater",
-    cosmos: "effect_cosmos",
-    sunbeam: "effect_sunbeam",
-    enchant: "effect_enchant",
-    prism: "effect_prism",
-    opal: "effect_opal"
-  };
-  var KELVIN_CHIP_KEYS = {
-    1e3: "kelvin_1000",
-    1500: "kelvin_1500",
-    2e3: "kelvin_2000",
-    2700: "kelvin_2700",
-    3500: "kelvin_3500",
-    4500: "kelvin_4500",
-    6500: "kelvin_6500",
-    12e3: "kelvin_12000",
-    2e4: "kelvin_20000"
-  };
-  var SWATCH_NAME_KEYS = {
-    Red: "swatch_red",
-    Coral: "swatch_coral",
-    Amber: "swatch_amber",
-    Mint: "swatch_mint",
-    Cyan: "swatch_cyan",
-    Azure: "swatch_azure",
-    Violet: "swatch_violet",
-    Magenta: "swatch_magenta"
-  };
-  function effectName(base, lang = "en") {
-    const key = Object.prototype.hasOwnProperty.call(EFFECT_NAME_KEYS, base) ? EFFECT_NAME_KEYS[base] : void 0;
-    return key ? t3(key, lang) : EFFECT_META[base]?.name || base;
-  }
-  function kelvinChipLabel(kelvin, lang = "en") {
-    const key = Object.prototype.hasOwnProperty.call(KELVIN_CHIP_KEYS, kelvin) ? KELVIN_CHIP_KEYS[kelvin] : void 0;
-    if (key) return t3(key, lang);
-    return KELVIN_QUICK_PRESETS.find(([k2]) => k2 === kelvin)?.[1] ?? `${kelvin} K`;
-  }
-  function colorSwatchName(swatch, lang = "en") {
-    const raw = typeof swatch === "string" ? swatch : swatch.name;
-    const key = Object.prototype.hasOwnProperty.call(SWATCH_NAME_KEYS, raw) ? SWATCH_NAME_KEYS[raw] : void 0;
-    return key ? t3(key, lang) : raw;
-  }
-  function wheelPointToHs(dx, dy, radius) {
-    const x2 = Number(dx) || 0;
-    const y3 = Number(dy) || 0;
-    const r5 = Number(radius) || 0;
-    const dist = Math.hypot(x2, y3);
-    const s4 = r5 > 0 ? Math.min(1, dist / r5) * 100 : 0;
-    const h3 = dist > 0 ? (Math.atan2(y3, x2) * 180 / Math.PI + 360) % 360 : 0;
-    return { h: h3, s: s4 };
-  }
-  function hsToWheelPct(h3, s4) {
-    const rad = ((Number(h3) || 0) % 360 + 360) % 360 * (Math.PI / 180);
-    const r5 = Math.max(0, Math.min(1, (Number(s4) || 0) / 100));
-    return { xPct: 50 + r5 * 50 * Math.cos(rad), yPct: 50 + r5 * 50 * Math.sin(rad) };
-  }
-  function ctSliderFractionToKelvin(t6, ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
-    const lo = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMin) || CT_MIN_KELVIN));
-    const hi = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMax) || CT_MAX_KELVIN));
-    if (hi <= lo) return Math.round(lo);
-    const f3 = Math.max(0, Math.min(1, Number(t6) || 0));
-    const maxMired = 1e6 / lo;
-    const minMired = 1e6 / hi;
-    const mired = maxMired + f3 * (minMired - maxMired);
-    return Math.max(Math.round(lo), Math.min(Math.round(hi), Math.round(1e6 / mired)));
-  }
-  function kelvinToCtSliderFraction(kelvin, ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
-    const lo = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMin) || CT_MIN_KELVIN));
-    const hi = Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Number(ctMax) || CT_MAX_KELVIN));
-    if (hi <= lo) return 0;
-    const k2 = Math.max(lo, Math.min(hi, Number(kelvin) || lo));
-    const maxMired = 1e6 / lo;
-    const minMired = 1e6 / hi;
-    const mired = 1e6 / k2;
-    return Math.max(0, Math.min(1, (maxMired - mired) / (maxMired - minMired)));
-  }
-  function ctDiscPointToKelvin(dx, dy, radius, ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN) {
-    const x2 = Number(dx) || 0;
-    const y3 = Number(dy) || 0;
-    const r5 = Number(radius) || 0;
-    const dist = Math.hypot(x2, y3);
-    const scale = r5 > 0 && dist > r5 ? r5 / dist : 1;
-    const cx = x2 * scale;
-    const cy = y3 * scale;
-    const frac = r5 > 0 ? Math.max(0, Math.min(1, (cy + r5) / (2 * r5))) : 0;
-    return {
-      kelvin: ctSliderFractionToKelvin(frac, ctMin, ctMax),
-      xPct: r5 > 0 ? 50 + cx / r5 * 50 : 50,
-      yPct: r5 > 0 ? 50 + cy / r5 * 50 : 50
-    };
-  }
-  function lampCapabilities(lamp, entityState, zone) {
-    const attrs = entityState?.attributes;
-    const modes = Array.isArray(attrs?.supported_color_modes) ? attrs.supported_color_modes : [];
-    const dimmable = lamp?.kind !== "on_off" && !(modes.length > 0 && modes.every((m3) => m3 === "onoff"));
-    const kindColor = lamp?.kind === "dynamic" || lamp?.kind === "color";
-    let hasColor;
-    let hasCt;
-    if (modes.length) {
-      hasColor = modes.some((m3) => COLOR_MODES.includes(m3));
-      hasCt = modes.includes("color_temp");
-    } else {
-      hasColor = kindColor;
-      hasCt = lamp?.kind === "color_temp" || kindColor && zone?.ct_min_kelvin != null && zone?.ct_max_kelvin != null;
-    }
-    const validKelvin = (v2) => {
-      const n5 = Number(v2);
-      return Number.isFinite(n5) && n5 > 0 ? Math.max(CT_HARD_MIN_KELVIN, Math.min(CT_HARD_MAX_KELVIN, Math.round(n5))) : null;
-    };
-    let ctMin = validKelvin(attrs?.min_color_temp_kelvin) ?? validKelvin(zone?.ct_min_kelvin) ?? CT_MIN_KELVIN;
-    let ctMax = validKelvin(attrs?.max_color_temp_kelvin) ?? validKelvin(zone?.ct_max_kelvin) ?? CT_MAX_KELVIN;
-    if (ctMin > ctMax) [ctMin, ctMax] = [ctMax, ctMin];
-    const hasEffects = Boolean(lamp?.hue_effects) && (hasColor || hasCt);
-    const effectKeys = !hasEffects ? [] : hasColor ? [...ALL_EFFECT_KEYS] : [...CT_ONLY_EFFECTS];
-    return { dimmable, hasColor, hasCt, ctMin, ctMax, hasEffects, effectKeys };
-  }
-  function initialPickerTab(caps, entityState, { activeEffect = null, hasScenes = false } = {}) {
-    if (activeEffect && entityState?.state === "on" && caps?.hasEffects) return "effects";
-    if (entityState?.attributes?.color_mode === "color_temp" && caps?.hasCt) return "temp";
-    if (caps?.hasColor) return "color";
-    if (caps?.hasCt) return "temp";
-    if (caps?.hasEffects) return "effects";
-    if (hasScenes) return "scenes";
-    return null;
-  }
-  function kelvinQuickChips(ctMin = CT_MIN_KELVIN, ctMax = CT_MAX_KELVIN, lang = "en") {
-    const lo = Number(ctMin) || CT_MIN_KELVIN;
-    const hi = Number(ctMax) || CT_MAX_KELVIN;
-    return KELVIN_QUICK_PRESETS.filter(([kelvin]) => kelvin >= lo && kelvin <= hi).map(([kelvin]) => ({
-      kelvin,
-      label: kelvinChipLabel(kelvin, lang)
-    }));
-  }
-  function makeThrottledControl(onSend, { onExpire = null, holdMs = 1200, throttleMs = 150 } = {}) {
-    let timer = null;
-    let holdTimer = null;
-    const ctl = {
-      dragging: false,
-      value: null,
-      input(val, { drag = true } = {}) {
-        if (drag) ctl.dragging = true;
-        ctl.value = val;
-        if (holdTimer !== null) {
-          clearTimeout(holdTimer);
-          holdTimer = null;
-        }
-        if (timer === null) {
-          timer = setTimeout(() => {
-            timer = null;
-            if (ctl.value != null) onSend(ctl.value);
-          }, throttleMs);
-        }
-      },
-      commit(val, { hold = holdMs > 0 } = {}) {
-        if (timer !== null) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        ctl.dragging = false;
-        ctl.value = val;
-        onSend(val);
-        if (holdTimer !== null) {
-          clearTimeout(holdTimer);
-          holdTimer = null;
-        }
-        holdTimer = hold ? setTimeout(() => {
-          holdTimer = null;
-          ctl.value = null;
-          onExpire?.();
-        }, holdMs) : null;
-        if (!hold) ctl.value = null;
-      },
-      cancelThrottle() {
-        if (timer !== null) {
-          clearTimeout(timer);
-          timer = null;
-        }
-      },
-      cancel() {
-        if (timer !== null) {
-          clearTimeout(timer);
-          timer = null;
-        }
-        if (holdTimer !== null) {
-          clearTimeout(holdTimer);
-          holdTimer = null;
-        }
-        ctl.dragging = false;
-        ctl.value = null;
-      }
-    };
-    return ctl;
-  }
-
-  // frontend/src/light-picker-panels.ts
-  function renderColorPanel(opts) {
-    const lang = opts.lang ?? "en";
-    const hue = Math.round(opts.hs.h);
-    const sat = Math.round(opts.hs.s);
-    return b2`
+    `}firstUpdated(){let e=n=>this.renderRoot.querySelector(n),t={backBtn:e(".back-btn"),searchBtn:e(".search-btn"),closeBtn:e(".close-btn"),hubView:e(".view-hub"),hubSub:e(".view-hub .hero-sub"),hubGrid:e(".hub-grid"),galView:e(".view-gallery"),qWrap:e(".q"),input:e(".q input"),galChips:e(".gal-chips"),galSubChips:e(".gal-subchips"),galContent:e(".gal-content"),fxView:e(".view-effects"),fxChips:e(".fx-chips"),fxContent:e(".fx-content")};this._els=t,t.hubSub.textContent=u("add_scene_subtitle",this.hass,{room:this.room.name}),t.input.value=this.query,xe(t.galChips),xe(t.galSubChips),xe(t.fxChips);for(let[n,s]of[["all",u("add_scene_chip_all",this.hass)],["smart",u("add_scene_chip_24hr",this.hass)],["static",u("add_scene_chip_static",this.hass)],["dynamic",u("add_scene_chip_dynamic",this.hass)]])t.galChips.append(hi(s,()=>{this.chip=n,this.subChip="all",this.renderGallery()},{data:{chip:n}}));this._galRo=typeof ResizeObserver=="function"?new ResizeObserver(()=>this.galleryCarousels.forEach(n=>n._syncScrollNav?.())):null,this._galRo?.observe(t.galContent),this.setView(this.view),this.initialScrollTop>0&&this.parentElement&&(this.parentElement.scrollTop=this.initialScrollTop,typeof requestAnimationFrame=="function"&&requestAnimationFrame(()=>{!this.closed&&this.parentElement&&(this.parentElement.scrollTop=this.initialScrollTop)}))}_onBackClick=()=>{this.setView("hub",{moveFocus:!0})};_onCloseClick=()=>{this.sheet?.close()};_onSearchToggle=()=>{if(!this._els)return;let{qWrap:e,input:t,searchBtn:n}=this._els;if(e.hidden)this.searchOpen=!0,t.value.trim()?this.renderGallery():(e.hidden=!1,n.setAttribute("aria-pressed","true")),t.focus();else{let s=!!t.value.trim();this.searchOpen=!1,t.value="",this.searchTimer!==null&&(clearTimeout(this.searchTimer),this.searchTimer=null),s?this.renderGallery():(e.hidden=!0,n.setAttribute("aria-pressed","false"))}};_onSearchInput=()=>{this.searchTimer!==null&&clearTimeout(this.searchTimer),this.searchTimer=setTimeout(()=>{this.searchTimer=null,this.renderGallery()},120)};_buildSceneByKey(){let e=new Map;for(let t of[...this.scenes||[],...S.data?.zone_scenes?.[this.zid]||[]])t?.key&&e.set(t.key,t);return e}_openNewEditor(e,t){let n={rootView:this.rootView,...t,onSheet:this.onSheet,isAlive:this.isAlive};this.sheet?.close(),bn(this.hass,this.room,{kind:e,mode:"new",library:this.libRes,onSheet:this.onSheet,isAlive:this.isAlive,back:()=>yn(this.hass,this.room,n)})}_makeHubCard(e,t,n){let s=w("button",{type:"button",className:"hub-card"},t,w("span",{textContent:e}));return s.addEventListener("click",n),s}renderHub(){if(!this._els)return;let e=Cr("div"),t=w("span",{className:"fx-badge"},F("mdi:shimmer")),n=this._makeHubCard(u("add_scene_gallery",this.hass),e,()=>this.setView("gallery",{moveFocus:!0}));n.dataset.hub="gallery";let s=this._makeHubCard(u("add_scene_effects",this.hass),t,()=>this.setView("effects",{moveFocus:!0}));s.dataset.hub="effects",this._els.hubGrid.replaceChildren(n,s,this._makeHubCard(u("add_scene_new_dynamic",this.hass),F("mdi:animation-outline"),()=>this._openNewEditor("dynamic",{view:"hub",rootView:this.rootView,libRes:this.libRes})),this._makeHubCard(u("add_scene_new_static",this.hass),F("mdi:pencil"),()=>this._openNewEditor("static",{view:"hub",rootView:this.rootView,libRes:this.libRes})),this._makeHubCard(u("add_scene_new_effect",this.hass),F("mdi:auto-fix"),()=>this._openNewEditor("effect",{view:"hub",rootView:this.rootView,libRes:this.libRes})),this._makeHubCard(u("add_scene_new_24hr",this.hass),F("mdi:sun-clock"),()=>this._openNewEditor("smart",{view:"hub",rootView:this.rootView,libRes:this.libRes})),this._makeHubCard(u("add_scene_save_current",this.hass),F("mdi:camera-outline"),()=>this._openNewEditor("saved",{view:"hub",rootView:this.rootView,libRes:this.libRes})))}_currentBackState(){return{view:this.view,rootView:this.rootView,chip:this.chip,subChip:this.subChip,effectChip:this.effectChip,query:this._els?.input.value??this.query,searchOpen:this.searchOpen,libRes:this.libRes,scrollTop:this.parentElement?.scrollTop||0}}_makeSceneCard(e,{showPresets:t=!1,sceneByKey:n=null}={}){let s=w("button",{type:"button",className:"row"});s.dataset.key=e.key;let r=$e(e),o=Ct(e);if(r){s.innerHTML='<span class="card-scrim"></span><span class="lbl"></span>';let a={className:"sw-img",alt:""};J.has(r)||(a.loading="lazy",a.decoding="async");let c=w("img",a);s.classList.add("has-photo"),c.addEventListener("load",()=>J.add(r),{once:!0}),c.addEventListener("error",()=>{if(c.remove(),s.classList.remove("has-photo"),!s.querySelector(".card-med")){let d=F(o);d.className="card-ic",s.insertBefore(w("span",{className:"card-med"},d),s.querySelector(".lbl"))}},{once:!0}),c.src=r,s.prepend(c)}else if(s.innerHTML='<span class="card-scrim"></span><span class="card-med"><ha-icon class="card-ic"></ha-icon></span><span class="lbl"></span>',s.querySelector(".card-ic")?.setAttribute("icon",o),e.kind==="smart"&&n){let a=Tr(e,n);if(a.length>=2){s.classList.add("has-strips");let c=w("span",{className:"smart-strips"},...a.map(d=>{let h=w("span");return h.style.background=`${Ce(d.colours,{bri:d.bri})["--wash"]}, var(--ha-card-background, var(--card-background-color, #fff))`,h}));s.prepend(c)}}e.kind==="smart"&&s.append(w("span",{className:"badge-24h",textContent:u("add_scene_badge_24h",this.hass)})),t&&e.kind==="effect"&&Array.isArray(e.presets)&&e.presets.length>1&&s.append(w("span",{className:"fx-dots"},...e.presets.slice(0,4).map(a=>{let c=w("span",{className:"fx-dot"});return c.style.background=`rgb(${ns(a).join(", ")})`,c})));let l=s.querySelector(".lbl");l&&(l.textContent=e.name||e.key);for(let[a,c]of Object.entries(Ce(Te(e),{raw:e.kind==="effect",bri:Et(e)})))s.style.setProperty(a,c);return s.addEventListener("click",()=>{let a={...this._currentBackState(),onSheet:this.onSheet,isAlive:this.isAlive};this.sheet?.close(),bn(this.hass,this.room,{scene:e,mode:"add",library:this.libRes,onSheet:this.onSheet,isAlive:this.isAlive,back:()=>yn(this.hass,this.room,a)})}),s}_getSceneCard(e,t={},n=null){let s=`${e.key}:${t.showPresets?1:0}`,r=s;if(n){let l=0;for(;n.has(r);)r=`${s}#${++l}`;n.add(r)}let o=this._cardCache.get(r);return o||(o=this._makeSceneCard(e,t),this._cardCache.set(r,o)),o}_subChipLabel(e,t){return e==="all"?u("common_all",this.hass):e==="__custom__"?u("common_custom",this.hass):t}_sectionTitle(e,t){return e==="smart"||e==="all_day"?u("lib_all_day_scenes",this.hass):e==="custom_smart"?u("lib_custom_24hr",this.hass):e==="defaults"?u("lib_defaults",this.hass):e==="custom_static"?u("lib_custom_static",this.hass):e==="custom_dynamic"||e==="custom"||e==="__custom__"?u("common_custom",this.hass):e==="__other__"?u("add_scene_effects",this.hass):t}renderGallery(){if(!this._els)return;let{input:e,qWrap:t,searchBtn:n,galSubChips:s,galChips:r,galContent:o}=this._els,l=e.value.trim().toLowerCase();t.hidden=!(this.searchOpen||l),n.setAttribute("aria-pressed",String(!t.hidden));let a=this.scenes?us(this.scenes,this.initial).filter(_=>_.kind!=="effect"):[],c=this.scenes?this._buildSceneByKey():null,d=hs(this.chip,a,this.paletteCategories);this.subChip!=="all"&&!d.some(([_])=>_===this.subChip)&&(this.subChip="all"),s.hidden=this.chip!=="dynamic"||d.length<=1,s.replaceChildren(...d.map(([_,b])=>hi(this._subChipLabel(_,b),()=>{this.subChip=_,this.renderGallery()},{pressed:_===this.subChip,data:{subchip:_}}))),r.querySelectorAll(".chip").forEach(_=>{_.setAttribute("aria-pressed",String(_.dataset.chip===this.chip))});let h=new Set;if(!!l||this.chip==="dynamic"&&this.subChip!=="all"){this.galleryCarousels=[];let _=a.filter(b=>(this.chip==="all"||lt(b)===this.chip)&&xr(b,this.chip,this.subChip)&&Sr(b,l));if(!this.scenes){o.replaceChildren();return}if(!_.length){o.replaceChildren(w("div",{className:"empty",textContent:u("add_scene_no_matching_scenes",this.hass)}));return}o.replaceChildren(w("div",{className:"grid-2"},..._.map(b=>this._getSceneCard(b,{sceneByKey:c},h))));return}let m=kr(a,this.paletteCategories,{chip:this.chip});if(!this.scenes){this.galleryCarousels=[],o.replaceChildren();return}if(!m.length){this.galleryCarousels=[],o.replaceChildren(w("div",{className:"empty",textContent:u("add_scene_no_matching_scenes",this.hass)}));return}let f=[];o.replaceChildren(...m.map(_=>{let b=_.scenes.map(E=>this._getSceneCard(E,{sceneByKey:c},h)),{wrap:g,strip:v}=ws(this._sectionTitle(_.key,_.title),b,{carousel:_.carousel,lang:this.hass});return v&&f.push(v),g})),this.galleryCarousels=f,f.length&&typeof requestAnimationFrame=="function"&&requestAnimationFrame(()=>f.forEach(_=>_._syncScrollNav?.()))}renderEffects(){if(!this._els)return;let{fxChips:e,fxContent:t}=this._els,n=this.scenes?us(this.scenes,this.initial).filter(d=>d.kind==="effect"):[],s=hs("effect",n,this.paletteCategories,this.effectCategories);this.effectChip!=="all"&&!s.some(([d])=>d===this.effectChip)&&(this.effectChip="all"),e.hidden=s.length<=1,e.replaceChildren(...s.map(([d,h])=>hi(this._subChipLabel(d,h),()=>{this.effectChip=d,this.renderEffects()},{pressed:d===this.effectChip,data:{fxchip:d}})));let r=Er(n,this.effectCategories),o=this.effectChip==="all"?r:r.filter(d=>d.key===this.effectChip),l=new Set,a=[];if(this.scenes&&!o.length)a.push(w("div",{className:"empty",textContent:u(n.length?"add_scene_no_matching_effects":"add_scene_all_effects_in_room",this.hass)}));else for(let d of o){let h=d.scenes.map(p=>this._getSceneCard(p,{showPresets:!0},l));a.push(ws(this._sectionTitle(d.key,d.title),h,{lang:this.hass}).wrap)}let c=this._makeHubCard(u("add_scene_new_effect",this.hass),F("mdi:auto-fix"),()=>this._openNewEditor("effect",{view:"effects",rootView:this.rootView,effectChip:this.effectChip,libRes:this.libRes,scrollTop:this.parentElement?.scrollTop||0}));c.classList.add("wide-btn"),a.push(w("div",{className:"fx-new"},c)),t.replaceChildren(...a)}setView(e,{moveFocus:t=!1}={}){if(this.view=e,(e==="gallery"||e==="effects")&&(this.lastHubKey=e),this.sheet?.setWide?.(e!=="hub"),this.sheet?._dialog?.setAttribute("aria-label",this.viewTitle()),!this._els)return;let{backBtn:n,searchBtn:s,hubView:r,galView:o,fxView:l,hubGrid:a,closeBtn:c}=this._els;n.hidden=e===this.rootView,s.hidden=e!=="gallery",r.hidden=e!=="hub",o.hidden=e!=="gallery",l.hidden=e!=="effects",this.parentElement&&(this.parentElement.scrollTop=0),e==="hub"?this.renderHub():e==="gallery"?this.renderGallery():this.renderEffects(),t&&(e==="hub"?(a.querySelector(`[data-hub="${this.lastHubKey}"]`)||c).focus():(n.hidden?c:n).focus())}};typeof customElements<"u"&&!customElements.get("scenic-zha-add-scene")&&customElements.define("scenic-zha-add-scene",Kt);function yn(i,e,t={}){typeof customElements<"u"&&!customElements.get("scenic-zha-add-scene")&&customElements.define("scenic-zha-add-scene",Kt);let n=document.createElement("scenic-zha-add-scene");n.configure(i,e,t);let s=Le({title:"",label:n.viewTitle(),body:n,footer:null,wide:n.view!=="hub"});return n.sheet=s,s.addEventListener("close",()=>n.markClosed()),n.libRes||i.callWS({type:`${P}/library`,zone_id:n.zid}).then(r=>n.onLibraryLoaded(r),r=>{n.closed||Z(ee(r,i))}),t.onSheet?.(s),s}/**
+ * @license
+ * Copyright 2021 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var _t=ye(class extends me{constructor(){super(...arguments),this.key=x}render(i,e){return this.key=i,e}update(i,[e,t]){return e!==this.key&&(Mt(i),this.key=e),t}});/**
+ * @license
+ * Copyright 2017 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var vn=(i,e)=>{let t=i._$AN;if(t===void 0)return!1;for(let n of t)n._$AO?.(e,!1),vn(n,e);return!0},bi=i=>{let e,t;do{if((e=i._$AM)===void 0)break;t=e._$AN,t.delete(i),i=e}while(t?.size===0)},eo=i=>{for(let e;e=i._$AM;i=e){let t=e._$AN;if(t===void 0)e._$AN=t=new Set;else if(t.has(i))break;t.add(i),La(e)}};function Aa(i){this._$AN!==void 0?(bi(this),this._$AM=i,eo(this)):this._$AM=i}function Ma(i,e=!1,t=0){let n=this._$AH,s=this._$AN;if(s!==void 0&&s.size!==0)if(e)if(Array.isArray(n))for(let r=t;r<n.length;r++)vn(n[r],!1),bi(n[r]);else n!=null&&(vn(n,!1),bi(n));else vn(this,i)}var La=i=>{i.type==ce.CHILD&&(i._$AP??=Ma,i._$AQ??=Aa)},yi=class extends me{constructor(){super(...arguments),this._$AN=void 0}_$AT(e,t,n){super._$AT(e,t,n),eo(this),this.isConnected=e._$AU}_$AO(e,t=!0){e!==this.isConnected&&(this.isConnected=e,e?this.reconnected?.():this.disconnected?.()),t&&(vn(this,e),bi(this))}setValue(e){if(Qn(this._$Ct))this._$Ct._$AI(e,this);else{let t=[...this._$Ct._$AH];t[this._$Ci]=e,this._$Ct._$AI(t,this,0)}}disconnected(){}reconnected(){}};/**
+ * @license
+ * Copyright 2020 Google LLC
+ * SPDX-License-Identifier: BSD-3-Clause
+ */var $s=new WeakMap,ne=ye(class extends yi{render(i){return x}update(i,[e]){let t=e!==this.G;return t&&this.rt(void 0),(t||this.lt!==this.ct)&&(this.G=e,this.ht=i.options?.host,this.rt(this.ct=i.element)),x}rt(i){if(this.G!==void 0)if(this.isConnected||(i=void 0),typeof this.G=="function"){let e=this.ht??globalThis,t=$s.get(e);t===void 0&&(t=new WeakMap,$s.set(e,t)),t.get(this.G)!==void 0&&this.G.call(this.ht,void 0),t.set(this.G,i),i!==void 0&&this.G.call(this.ht,i)}else this.G.value=i}get lt(){return typeof this.G=="function"?$s.get(this.ht??globalThis)?.get(this.G):this.G?.value}disconnected(){this.lt===this.ct&&this.rt(void 0)}reconnected(){this.rt(this.ct)}});var ue=class extends G{static properties={_config:{state:!0}};_hass;_seen;_watchIds;constructor(){super(),this._config=null,this._hass=null,this._seen=null,this._watchIds=null}setConfig(e){this._validate(e),this._config=e,this._seen=null,this._watchIds=null,this.requestUpdate()}get hass(){return this._hass}set hass(e){let t=this._hass;if(this._hass=e,this._onHass(e,t),!this._config||!e)return;let n=this._watchIds=this._watchIds??this._watching();(mn(this,e,n)||e.language!==t?.language||e.locale?.language!==t?.locale?.language)&&this.requestUpdate("hass",t)}_validate(e){}_watching(){return[]}_onHass(e,t){}getGridOptions(){return{columns:"full",rows:"auto"}}getCardSize(){return 1}refreshShared(){this.requestUpdate()}};var Ut=4,Rs=800;function Ft(i,e){let t=Math.max(1,Math.min(100,Math.round(i)));return t<=1&&e?2:Math.max(e?2:3,Math.min(255,Math.round(t*255/100)))}function no(i,e){let t=new Map;if(!i.length)return t;let n=Math.max(1,Math.min(100,Math.round(e)));if(n<=1){for(let p of i)t.set(p.id,p.minBri);return t}if(n>=100){for(let p of i)t.set(p.id,255);return t}let s=i.map(({id:p,baseBri:m,minBri:f})=>({id:p,minBri:f,base:Math.max(f,Math.min(255,Number.isFinite(m)?m:f)),pinned:null})),r=s.reduce((p,m)=>p+m.minBri,0),o=s.length*255,l=s.reduce((p,m)=>p+m.base,0),a=Math.max(r,Math.min(o,s.length*n*255/100)),c=a>=l,d=a,h=l;for(let p=0;p<=s.length;p++){let m=0,f=0,_=[];for(let g of s)g.pinned!=null?m+=g.pinned:(f+=g.base,_.push(g));if(d=a-m,h=f,!_.length||f<=0)break;let b=!1;for(let g of _){let v=d*g.base/h;c&&v>=255?(g.pinned=255,b=!0):!c&&v<=g.minBri&&(g.pinned=g.minBri,b=!0)}if(!b)break}for(let p of s){let m=p.pinned!=null?p.pinned:h>0?d*p.base/h:p.minBri;t.set(p.id,Math.max(p.minBri,Math.min(255,Math.round(m))))}return t}function As(i,{house:e=!1,lang:t="en"}={}){if(i?.unavailable)return i.unresponsive?u("state_not_responding",t):u("state_unavailable",t);let n=i?.offlineCount??0,s=i?.useGroupCounts&&n>0?u("state_n_offline",t,{n}):null;if(!i?.shownOn)return[e&&i?.useGroupCounts?u("state_all_lights_off",t):u("state_off",t),s].filter(Boolean).join(" · ");let r=i.dragged!=null?i.dragged:i.pct,o=i.onCount??0,l=i.availCount??0;return[[e&&i.useGroupCounts&&!i.scene?o>0&&l>0?u("state_n_of_total_on",t,{n:o,total:l}):u("state_on",t):i.scene?.name||null,r?`${r}%`:null].filter(Boolean).join(" · ")||u("state_on",t),s].filter(Boolean).join(" · ")}function xi(i,e){let t=i.member_meta;return t&&Object.prototype.hasOwnProperty.call(t,e)?!!t[e]?.signify:!!i.has_signify}function vi(i,e,t){let n=i.member_meta;if(n&&Object.prototype.hasOwnProperty.call(n,e)&&!n[e]?.dimmable)return!1;if(t?.state==="on")return typeof t.attributes?.brightness=="number";let s=t?.attributes?.supported_color_modes;return!(Array.isArray(s)&&s.length&&s.every(r=>r==="onoff"))}function Ms(i,e,t){return xi(i,e)?2:Math.min(3,Math.max(1,Math.round(Number.isFinite(t)?t:3)))}function io(i,e,t,n=dn){let s=t?.[i],r=e?e.map(b=>{let g=t?.[b],v=Q(g),E=!v&&n(b,g);return{id:b,state:g,unavailable:v,unresponsive:E,offline:v||E}}):[],o=r.map(b=>b.state).filter(b=>!!b),l=e!==null&&o.length>0,a=l?r.filter(b=>!b.offline).map(b=>b.state).filter(b=>!!b):[],c=l?r.filter(b=>b.offline):[],d=Q(s),h=!d&&!l&&n(i,s),p=l?a.filter(b=>b.state==="on"):!d&&!h&&s?.state==="on"&&s?[s]:[],m=l?a.length===0||d:d||h,f=l?m&&!d&&c.length>0&&c.every(b=>b.unresponsive):h,_=!m&&(l?p.length>0:s?.state==="on");return{entityState:s,memberStates:o,availableMembers:a,useGroupCounts:l,onMembers:p,unavailable:m,unresponsive:f,offlineCount:l?c.length:m?1:0,totalCount:l?r.length:1,actualOn:_}}function Pa(i,e,t,n){if(!i||i.selectState!==t||i.baseline.size!==e.length||!e.every(({id:r})=>i.baseline.has(r)))return!1;let s=n-i.at<=5e3;for(let{id:r,bri:o}of e){let l=i.sent.get(r);if(l!==void 0&&Math.abs(o-l)<=Ut)continue;let a=i.prior.get(r)||[];if(!(!i.reported.has(r)&&s&&a.some(c=>Math.abs(o-c)<=Ut)))return!1}return!0}function to(i,e){let t=new Map;for(let n of i){let s=e.get(n);if(s===void 0)continue;let r=t.get(s);r||(r=[],t.set(s,r)),r.push(n)}return[...t.entries()].map(([n,s])=>({brightness:n,entityIds:s}))}function so(i,e,t,n={}){let s=Math.max(1,Math.min(100,Math.round(t))),r=Array.isArray(i.member_entities)&&i.member_entities.length?i.member_entities:null,o=n.isOffline??Ae,l=n.now??Date.now();if(!r){if(o(i.entity,e?.[i.entity]))return{kind:"noop"};let m=Ft(s,!!i.has_signify);return{kind:"single",clampedPct:s,entityId:i.entity,brightness:m,watch:[i.entity],watchTargets:new Map([[i.entity,m]]),propBase:null}}let a=r.filter(m=>!o(m,e?.[m]));if(!a.length)return{kind:"noop"};let c=[];for(let m of r){let f=e?.[m];!o(m,f)&&f?.state==="on"&&vi(i,m,f)&&typeof f.attributes?.brightness=="number"&&c.push({id:m,bri:f.attributes.brightness})}let d=i.select_entity_id?e?.[i.select_entity_id]?.state??null:null;if(!n.pending&&c.length>0){let f=Pa(n.propBase,c,d,l)?n.propBase??null:null,_=f?f.baseline:new Map(c.map(({id:H,bri:D})=>[H,D])),b=f?f.minBris:new Map(c.map(({id:H,bri:D})=>[H,Ms(i,H,D)])),g=c.map(({id:H})=>({id:H,baseBri:_.get(H)??b.get(H)??3,minBri:b.get(H)??3})),v=no(g,s),E=(H,D)=>{let k=v.get(H);return D!==k?!1:f?f.reported.has(H)||f.sent.get(H)===k:!0},C=new Map(c.map(({id:H,bri:D})=>{let k=f?.sent.get(H),R=f?[...f.prior.get(H)||[],...k!==void 0?[k]:[],D]:[D];return[H,[...new Set(R)]]})),$=new Set(c.filter(({id:H,bri:D})=>E(H,D)).map(({id:H})=>H)),A={baseline:_,minBris:b,sent:v,prior:C,reported:$,selectState:d,at:l},z=c.filter(({id:H,bri:D})=>!E(H,D));if(!z.length)return{kind:"noop",propBase:A};let T=new Set(v.values());if(c.length===a.length&&T.size===1){let H=[...T][0];return{kind:"single",clampedPct:s,entityId:i.entity,brightness:H,watch:[i.entity],watchTargets:new Map([[i.entity,H]]),propBase:A}}let O=z.map(({id:H})=>H);return{kind:"grouped",clampedPct:s,ids:O,targets:v,groups:to(O,v),propBase:A}}let h=a.filter(m=>vi(i,m,e?.[m]));if(h.length===a.length||!h.length){let m=Ft(s,!!i.has_signify),f=h.length?new Map([[i.entity,m]]):new Map;return{kind:"single",clampedPct:s,entityId:i.entity,brightness:m,watch:[i.entity],watchTargets:f,propBase:null}}let p=new Map(h.map(m=>[m,Ft(s,xi(i,m))]));return{kind:"grouped",clampedPct:s,ids:h,targets:p,groups:to(h,p),propBase:null}}var lo=["candle","sparkle","glisten"],co=["candle","fire","glisten","sparkle","underwater","cosmos","sunbeam","enchant","prism","opal"],Si={candle:{name:"Candle",icon:pe.candle},fire:{name:"Fireplace",icon:pe.fire},glisten:{name:"Glisten",icon:pe.glisten},sparkle:{name:"Sparkle",icon:pe.sparkle},underwater:{name:"Underwater",icon:pe.underwater},cosmos:{name:"Cosmos",icon:pe.cosmos},sunbeam:{name:"Sunbeam",icon:pe.sunbeam},enchant:{name:"Enchant",icon:pe.enchant},prism:{name:"Prism",icon:pe.prism},opal:{name:"Opal",icon:pe.opal}},Ha=["hs","xy","rgb","rgbw","rgbww"],uo=[[1e3,"Ember"],[1500,"Candle"],[2e3,"Warm"],[2700,"Soft"],[3500,"Neutral"],[4500,"Bright"],[6500,"Daylight"],[12e3,"Sky"],[2e4,"Ice"]],ho=[{name:"Red",hs:[0,96]},{name:"Coral",hs:[16,85]},{name:"Amber",hs:[38,92]},{name:"Mint",hs:[152,72]},{name:"Cyan",hs:[188,86]},{name:"Azure",hs:[220,88]},{name:"Violet",hs:[272,82]},{name:"Magenta",hs:[318,84]}],ro={candle:"effect_candle",fire:"effect_fire",glisten:"effect_glisten",sparkle:"effect_sparkle",underwater:"effect_underwater",cosmos:"effect_cosmos",sunbeam:"effect_sunbeam",enchant:"effect_enchant",prism:"effect_prism",opal:"effect_opal"},oo={1e3:"kelvin_1000",1500:"kelvin_1500",2e3:"kelvin_2000",2700:"kelvin_2700",3500:"kelvin_3500",4500:"kelvin_4500",6500:"kelvin_6500",12e3:"kelvin_12000",2e4:"kelvin_20000"},ao={Red:"swatch_red",Coral:"swatch_coral",Amber:"swatch_amber",Mint:"swatch_mint",Cyan:"swatch_cyan",Azure:"swatch_azure",Violet:"swatch_violet",Magenta:"swatch_magenta"};function Ls(i,e="en"){let t=Object.prototype.hasOwnProperty.call(ro,i)?ro[i]:void 0;return t?u(t,e):Si[i]?.name||i}function Ps(i,e="en"){let t=Object.prototype.hasOwnProperty.call(oo,i)?oo[i]:void 0;return t?u(t,e):uo.find(([n])=>n===i)?.[1]??`${i} K`}function po(i,e="en"){let t=typeof i=="string"?i:i.name,n=Object.prototype.hasOwnProperty.call(ao,t)?ao[t]:void 0;return n?u(n,e):t}function mo(i,e,t){let n=Number(i)||0,s=Number(e)||0,r=Number(t)||0,o=Math.hypot(n,s),l=r>0?Math.min(1,o/r)*100:0;return{h:o>0?(Math.atan2(s,n)*180/Math.PI+360)%360:0,s:l}}function fo(i,e){let t=((Number(i)||0)%360+360)%360*(Math.PI/180),n=Math.max(0,Math.min(1,(Number(e)||0)/100));return{xPct:50+n*50*Math.cos(t),yPct:50+n*50*Math.sin(t)}}function wi(i,e=se,t=re){let n=Math.max(We,Math.min(ot,Number(e)||se)),s=Math.max(We,Math.min(ot,Number(t)||re));if(s<=n)return Math.round(n);let r=Math.max(0,Math.min(1,Number(i)||0)),o=1e6/n,l=1e6/s,a=o+r*(l-o);return Math.max(Math.round(n),Math.min(Math.round(s),Math.round(1e6/a)))}function Wt(i,e=se,t=re){let n=Math.max(We,Math.min(ot,Number(e)||se)),s=Math.max(We,Math.min(ot,Number(t)||re));if(s<=n)return 0;let r=Math.max(n,Math.min(s,Number(i)||n)),o=1e6/n,l=1e6/s,a=1e6/r;return Math.max(0,Math.min(1,(o-a)/(o-l)))}function go(i,e,t,n=se,s=re){let r=Number(i)||0,o=Number(e)||0,l=Number(t)||0,a=Math.hypot(r,o),c=l>0&&a>l?l/a:1,d=r*c,h=o*c,p=l>0?Math.max(0,Math.min(1,(h+l)/(2*l))):0;return{kelvin:wi(p,n,s),xPct:l>0?50+d/l*50:50,yPct:l>0?50+h/l*50:50}}function ki(i,e,t){let n=e?.attributes,s=Array.isArray(n?.supported_color_modes)?n.supported_color_modes:[],r=i?.kind!=="on_off"&&!(s.length>0&&s.every(f=>f==="onoff")),o=i?.kind==="dynamic"||i?.kind==="color",l,a;s.length?(l=s.some(f=>Ha.includes(f)),a=s.includes("color_temp")):(l=o,a=i?.kind==="color_temp"||o&&t?.ct_min_kelvin!=null&&t?.ct_max_kelvin!=null);let c=f=>{let _=Number(f);return Number.isFinite(_)&&_>0?Math.max(We,Math.min(ot,Math.round(_))):null},d=c(n?.min_color_temp_kelvin)??c(t?.ct_min_kelvin)??se,h=c(n?.max_color_temp_kelvin)??c(t?.ct_max_kelvin)??re;d>h&&([d,h]=[h,d]);let p=!!i?.hue_effects&&(l||a),m=p?l?[...co]:[...lo]:[];return{dimmable:r,hasColor:l,hasCt:a,ctMin:d,ctMax:h,hasEffects:p,effectKeys:m}}function _o(i,e,{activeEffect:t=null,hasScenes:n=!1}={}){return t&&e?.state==="on"&&i?.hasEffects?"effects":e?.attributes?.color_mode==="color_temp"&&i?.hasCt?"temp":i?.hasColor?"color":i?.hasCt?"temp":i?.hasEffects?"effects":n?"scenes":null}function bo(i=se,e=re,t="en"){let n=Number(i)||se,s=Number(e)||re;return uo.filter(([r])=>r>=n&&r<=s).map(([r])=>({kelvin:r,label:Ps(r,t)}))}function xn(i,{onExpire:e=null,holdMs:t=1200,throttleMs:n=150}={}){let s=null,r=null,o={dragging:!1,value:null,input(l,{drag:a=!0}={}){a&&(o.dragging=!0),o.value=l,r!==null&&(clearTimeout(r),r=null),s===null&&(s=setTimeout(()=>{s=null,o.value!=null&&i(o.value)},n))},commit(l,{hold:a=t>0}={}){s!==null&&(clearTimeout(s),s=null),o.dragging=!1,o.value=l,i(l),r!==null&&(clearTimeout(r),r=null),r=a?setTimeout(()=>{r=null,o.value=null,e?.()},t):null,a||(o.value=null)},cancelThrottle(){s!==null&&(clearTimeout(s),s=null)},cancel(){s!==null&&(clearTimeout(s),s=null),r!==null&&(clearTimeout(r),r=null),o.dragging=!1,o.value=null}};return o}function yo(i){let e=i.lang??"en",t=Math.round(i.hs.h),n=Math.round(i.hs.s);return y`
     <div
       class="lp-panel"
       role="tabpanel"
       id="lp-panel-color"
       aria-labelledby="lp-tab-color"
       tabindex="0"
-      ?hidden=${opts.hidden}
-      ?inert=${opts.inert}
+      ?hidden=${i.hidden}
+      ?inert=${i.inert}
     >
       <div class="lp-wheel-wrap">
         <div
           class="lp-wheel"
-          tabindex=${opts.unavailable ? -1 : 0}
+          tabindex=${i.unavailable?-1:0}
           role="slider"
-          aria-label=${t3("picker_colour_wheel", lang)}
+          aria-label=${u("picker_colour_wheel",e)}
           aria-valuemin="0"
           aria-valuemax="360"
-          aria-valuenow=${String(hue)}
-          aria-valuetext=${t3("picker_hue_sat_valuetext", lang, { hue, sat })}
-          aria-disabled=${opts.unavailable ? "true" : "false"}
-          @pointerdown=${opts.onWheelPointerDown}
-          @pointermove=${opts.onWheelPointerMove}
-          @pointerup=${opts.onWheelPointerUp}
-          @pointercancel=${opts.onWheelPointerCancel}
-          @keydown=${opts.onWheelKeyDown}
+          aria-valuenow=${String(t)}
+          aria-valuetext=${u("picker_hue_sat_valuetext",e,{hue:t,sat:n})}
+          aria-disabled=${i.unavailable?"true":"false"}
+          @pointerdown=${i.onWheelPointerDown}
+          @pointermove=${i.onWheelPointerMove}
+          @pointerup=${i.onWheelPointerUp}
+          @pointercancel=${i.onWheelPointerCancel}
+          @keydown=${i.onWheelKeyDown}
         >
           <span
             class="lp-thumb"
-            style=${o5({
-      left: `${opts.thumbLeftPct}%`,
-      top: `${opts.thumbTopPct}%`,
-      background: `rgb(${opts.thumbRgb.join(", ")})`
-    })}
+            style=${j({left:`${i.thumbLeftPct}%`,top:`${i.thumbTopPct}%`,background:`rgb(${i.thumbRgb.join(", ")})`})}
           ></span>
         </div>
         <div class="lp-swatches">
-          ${COLOR_QUICK_SWATCHES.map((sw) => {
-      const rgb = hsvToRgb(sw.hs[0], sw.hs[1] / 100, 255);
-      const swName = colorSwatchName(sw, lang);
-      return b2`
+          ${ho.map(s=>{let r=he(s.hs[0],s.hs[1]/100,255),o=po(s,e);return y`
               <button
                 type="button"
                 class="lp-sw"
-                title=${swName}
-                aria-label=${swName}
-                ?disabled=${opts.unavailable}
-                style=${`background: rgb(${rgb.join(", ")})`}
-                @click=${() => opts.onSwatchClick(sw)}
+                title=${o}
+                aria-label=${o}
+                ?disabled=${i.unavailable}
+                style=${`background: rgb(${r.join(", ")})`}
+                @click=${()=>i.onSwatchClick(s)}
               ></button>
-            `;
-    })}
+            `})}
         </div>
       </div>
     </div>
-  `;
-  }
-  function renderTempPanel(opts) {
-    const lang = opts.lang ?? "en";
-    return b2`
+  `}function vo(i){let e=i.lang??"en";return y`
     <div
       class="lp-panel"
       role="tabpanel"
       id="lp-panel-temp"
       aria-labelledby="lp-tab-temp"
       tabindex="0"
-      ?hidden=${opts.hidden}
-      ?inert=${opts.inert}
+      ?hidden=${i.hidden}
+      ?inert=${i.inert}
     >
       <div class="lp-temp-wrap">
         <div
           class="lp-ct-disc"
-          tabindex=${opts.unavailable ? -1 : 0}
+          tabindex=${i.unavailable?-1:0}
           role="slider"
-          aria-label=${t3("picker_colour_temp", lang)}
-          aria-valuemin=${String(opts.ctMin)}
-          aria-valuemax=${String(opts.ctMax)}
-          aria-valuenow=${String(opts.kelvin)}
-          aria-valuetext=${`${opts.kelvin} K`}
-          aria-disabled=${String(opts.unavailable)}
-          style=${o5({ "--ct-grad": opts.ctGrad })}
-          @pointerdown=${opts.onDiscPointerDown}
-          @pointermove=${opts.onDiscPointerMove}
-          @pointerup=${opts.onDiscPointerUp}
-          @pointercancel=${opts.onDiscPointerCancel}
-          @keydown=${opts.onDiscKeyDown}
+          aria-label=${u("picker_colour_temp",e)}
+          aria-valuemin=${String(i.ctMin)}
+          aria-valuemax=${String(i.ctMax)}
+          aria-valuenow=${String(i.kelvin)}
+          aria-valuetext=${`${i.kelvin} K`}
+          aria-disabled=${String(i.unavailable)}
+          style=${j({"--ct-grad":i.ctGrad})}
+          @pointerdown=${i.onDiscPointerDown}
+          @pointermove=${i.onDiscPointerMove}
+          @pointerup=${i.onDiscPointerUp}
+          @pointercancel=${i.onDiscPointerCancel}
+          @keydown=${i.onDiscKeyDown}
         >
           <span
             class="lp-thumb"
-            style=${o5({
-      left: `${opts.thumbLeftPct}%`,
-      top: `${opts.thumbTopPct}%`,
-      background: `rgb(${opts.thumbRgb.join(", ")})`
-    })}
+            style=${j({left:`${i.thumbLeftPct}%`,top:`${i.thumbTopPct}%`,background:`rgb(${i.thumbRgb.join(", ")})`})}
           ></span>
         </div>
-        <div class="lp-k-val">${opts.kelvin} K</div>
+        <div class="lp-k-val">${i.kelvin} K</div>
         <div class="lp-k-chips">
-          ${opts.chips.map((chip) => {
-      const dotRgb = kelvinToRgb(chip.kelvin) || [255, 220, 180];
-      const pressed = opts.shownOn && Math.abs(chip.kelvin - opts.kelvin) <= 60;
-      const chipLabel = opts.lang !== void 0 ? kelvinChipLabel(chip.kelvin, lang) : chip.label;
-      return b2`
+          ${i.chips.map(t=>{let n=q(t.kelvin)||[255,220,180],s=i.shownOn&&Math.abs(t.kelvin-i.kelvin)<=60,r=i.lang!==void 0?Ps(t.kelvin,e):t.label;return y`
               <button
                 type="button"
                 class="lp-k-chip"
-                data-kelvin=${String(chip.kelvin)}
-                ?disabled=${opts.unavailable}
-                aria-pressed=${String(pressed)}
-                @click=${() => opts.onChipClick(chip.kelvin)}
+                data-kelvin=${String(t.kelvin)}
+                ?disabled=${i.unavailable}
+                aria-pressed=${String(s)}
+                @click=${()=>i.onChipClick(t.kelvin)}
               >
-                <span class="lp-k-dot" style=${`background: rgb(${dotRgb.join(", ")})`}></span>
-                <span>${chipLabel}</span>
-                <span class="lp-k-num">${chip.kelvin} K</span>
+                <span class="lp-k-dot" style=${`background: rgb(${n.join(", ")})`}></span>
+                <span>${r}</span>
+                <span class="lp-k-num">${t.kelvin} K</span>
               </button>
-            `;
-    })}
+            `})}
         </div>
       </div>
     </div>
-  `;
-  }
-  function renderEffectsPanel(opts) {
-    const lang = opts.lang ?? "en";
-    const showCtl = Boolean(opts.chosenBase);
-    const span = EFFECT_SPEED_STEPS - 1;
-    const frac = span > 0 ? Math.max(0, Math.min(1, (opts.spdStep - 1) / span)) : 0;
-    const activeIdx = Math.round(frac * span);
-    return b2`
+  `}function xo(i){let e=i.lang??"en",t=!!i.chosenBase,n=oe-1,s=n>0?Math.max(0,Math.min(1,(i.spdStep-1)/n)):0,r=Math.round(s*n);return y`
     <div
       class="lp-panel"
       role="tabpanel"
       id="lp-panel-effects"
       aria-labelledby="lp-tab-effects"
       tabindex="0"
-      ?hidden=${opts.hidden}
-      ?inert=${opts.inert}
+      ?hidden=${i.hidden}
+      ?inert=${i.inert}
     >
       <div class="lp-fx-grid">
-        ${opts.effectButtons.map((btn) => {
-      const hasImg = Boolean(btn.imgUrl && !btn.imgFailed);
-      return b2`
+        ${i.effectButtons.map(o=>{let l=!!(o.imgUrl&&!o.imgFailed);return y`
             <button
               type="button"
-              class=${hasImg ? "lp-fx-btn has-img" : "lp-fx-btn"}
-              data-base=${btn.base}
-              ?disabled=${opts.unavailable}
-              aria-pressed=${String(btn.active)}
-              @click=${() => opts.onSelectEffect(btn.base)}
+              class=${l?"lp-fx-btn has-img":"lp-fx-btn"}
+              data-base=${o.base}
+              ?disabled=${i.unavailable}
+              aria-pressed=${String(o.active)}
+              @click=${()=>i.onSelectEffect(o.base)}
             >
-              ${hasImg && btn.imgUrl ? b2`
+              ${l&&o.imgUrl?y`
                     <span class="lp-fx-thumb">
                       <img
-                        class=${btn.imgReady ? "lp-fx-img ready" : "lp-fx-img"}
+                        class=${o.imgReady?"lp-fx-img ready":"lp-fx-img"}
                         alt=""
                         width="26"
                         height="26"
-                        src=${btn.imgUrl}
-                        loading=${btn.imgReady ? A : "lazy"}
-                        decoding=${btn.imgReady ? A : "async"}
-                        @load=${(ev) => opts.onImgLoad(btn.imgUrl, ev)}
-                        @error=${() => opts.onImgError(btn.imgUrl)}
+                        src=${o.imgUrl}
+                        loading=${o.imgReady?x:"lazy"}
+                        decoding=${o.imgReady?x:"async"}
+                        @load=${a=>i.onImgLoad(o.imgUrl,a)}
+                        @error=${()=>i.onImgError(o.imgUrl)}
                       />
                     </span>
-                  ` : A}
-              <ha-icon icon=${btn.icon} ?hidden=${hasImg}></ha-icon>
-              <span>${btn.name}</span>
+                  `:x}
+              <ha-icon icon=${o.icon} ?hidden=${l}></ha-icon>
+              <span>${o.name}</span>
             </button>
-          `;
-    })}
+          `})}
       </div>
-      <div class="lp-fx-ctl" ?hidden=${!showCtl}>
-        ${showCtl && opts.presets.length ? b2`
+      <div class="lp-fx-ctl" ?hidden=${!t}>
+        ${t&&i.presets.length?y`
               <div class="lp-fx-presets">
-                ${opts.presets.map((p4) => {
-      const pressed = isEffectPresetActive(p4, opts.draft, {
-        hasColor: opts.hasColor,
-        base: opts.draft?.base
-      });
-      return b2`
+                ${i.presets.map(o=>{let l=Yn(o,i.draft,{hasColor:i.hasColor,base:i.draft?.base});return y`
                     <button
                       type="button"
                       class="chip"
-                      ?disabled=${opts.unavailable}
-                      aria-pressed=${String(Boolean(pressed))}
-                      @click=${() => opts.onSelectPreset(p4)}
+                      ?disabled=${i.unavailable}
+                      aria-pressed=${String(!!l)}
+                      @click=${()=>i.onSelectPreset(o)}
                     >
-                      ${p4.chip_name || p4.name || t3("common_default", lang)}
+                      ${o.chip_name||o.name||u("common_default",e)}
                     </button>
-                  `;
-    })}
+                  `})}
               </div>
-            ` : A}
-        ${showCtl ? b2`
+            `:x}
+        ${t?y`
               <label class="lp-fx-row">
-                <span class="lp-fx-lbl">${t3("picker_speed", lang)}</span>
+                <span class="lp-fx-lbl">${u("picker_speed",e)}</span>
                 <span
                   class="rng stepped"
-                  style=${`--frac: ${frac}`}
-                  data-empty=${String(span <= 0 || frac <= 0)}
-                  data-full=${String(span > 0 && frac >= 1)}
-                  data-disabled=${String(Boolean(opts.unavailable))}
+                  style=${`--frac: ${s}`}
+                  data-empty=${String(n<=0||s<=0)}
+                  data-full=${String(n>0&&s>=1)}
+                  data-disabled=${String(!!i.unavailable)}
                 >
                   <span class="rng-track" aria-hidden="true">
                     <span class="rng-fill"></span>
                     <span class="rng-ticks">
-                      ${Array.from({ length: EFFECT_SPEED_STEPS }, (_2, i7) => b2`
+                      ${Array.from({length:oe},(o,l)=>y`
                         <span
                           class="rng-tick"
-                          style=${`left: ${i7 / span * 100}%`}
-                          data-step=${String(i7 + 1)}
-                          data-passed=${String(i7 < activeIdx)}
-                          data-current=${String(i7 === activeIdx)}
+                          style=${`left: ${l/n*100}%`}
+                          data-step=${String(l+1)}
+                          data-passed=${String(l<r)}
+                          data-current=${String(l===r)}
                         ></span>
                       `)}
                     </span>
@@ -6798,86 +1079,54 @@
                   <input
                     type="range"
                     min="1"
-                    max=${String(EFFECT_SPEED_STEPS)}
+                    max=${String(oe)}
                     step="1"
-                    value=${String(opts.spdStep)}
-                    .value=${l3(String(opts.spdStep))}
-                    aria-label=${t3("picker_effect_speed", lang)}
-                    aria-valuetext=${`${opts.spdStep} / ${EFFECT_SPEED_STEPS}`}
-                    ?disabled=${opts.unavailable}
-                    @input=${(ev) => {
-      const val = Number(ev.currentTarget.value);
-      opts.onSpeedInput(val);
-    }}
-                    @change=${(ev) => {
-      const val = Number(ev.currentTarget.value);
-      opts.onSpeedChange(val);
-    }}
+                    value=${String(i.spdStep)}
+                    .value=${U(String(i.spdStep))}
+                    aria-label=${u("picker_effect_speed",e)}
+                    aria-valuetext=${`${i.spdStep} / ${oe}`}
+                    ?disabled=${i.unavailable}
+                    @input=${o=>{let l=Number(o.currentTarget.value);i.onSpeedInput(l)}}
+                    @change=${o=>{let l=Number(o.currentTarget.value);i.onSpeedChange(l)}}
                   />
                 </span>
-                <span class="lp-pct">${opts.spdStep} / ${EFFECT_SPEED_STEPS}</span>
+                <span class="lp-pct">${i.spdStep} / ${oe}</span>
               </label>
-            ` : A}
-        ${showCtl && opts.activeBase ? b2`
+            `:x}
+        ${t&&i.activeBase?y`
               <button
                 type="button"
                 class="lp-fx-stop"
-                ?disabled=${opts.unavailable}
-                @click=${opts.onStopEffect}
+                ?disabled=${i.unavailable}
+                @click=${i.onStopEffect}
               >
-                ${t3("picker_stop_effect", lang)}
+                ${u("picker_stop_effect",e)}
               </button>
-            ` : A}
+            `:x}
       </div>
     </div>
-  `;
-  }
-  function renderScenesPanel(opts) {
-    const lang = opts.lang ?? "en";
-    return b2`
+  `}function So(i){let e=i.lang??"en";return y`
     <div
       class="lp-panel"
       role="tabpanel"
       id="lp-panel-scenes"
       aria-labelledby="lp-tab-scenes"
       tabindex="0"
-      ?hidden=${opts.hidden}
-      ?inert=${opts.inert}
+      ?hidden=${i.hidden}
+      ?inert=${i.inert}
     >
-      <div class="lp-scenes" aria-label=${t3("picker_own_scenes", lang)} aria-disabled=${String(opts.unavailable)}>
-        ${opts.tiles}
+      <div class="lp-scenes" aria-label=${u("picker_own_scenes",e)} aria-disabled=${String(i.unavailable)}>
+        ${i.tiles}
       </div>
     </div>
-  `;
-  }
-
-  // frontend/src/light-picker.ts
-  var TAB_DEFS = [
-    ["color", "picker_tab_color", "mdi:palette"],
-    ["temp", "picker_tab_temp", "mdi:white-balance-sunny"],
-    ["effects", "picker_tab_effects", "mdi:shimmer"],
-    ["scenes", "picker_tab_scenes", "mdi:palette-swatch-outline"]
-  ];
-  function openLightPicker(hass, zone, lamp, { host = null } = {}) {
-    const picker = typeof customElements !== "undefined" && customElements.get("scenic-zha-light-picker") ? document.createElement("scenic-zha-light-picker") : new ScenicZhaLightPicker();
-    picker.configure(hass, zone ?? null, lamp ?? null, { host });
-    picker.open();
-    return picker;
-  }
-  var ScenicZhaLightPicker = class extends i4 {
-    static styles = [
-      ICON_BADGE_CSS,
-      SLIDER_CSS,
-      CHIP_CSS,
-      RANGE_SLIDER_CSS,
-      i`
+  `}var Ba=[["color","picker_tab_color","mdi:palette"],["temp","picker_tab_temp","mdi:white-balance-sunny"],["effects","picker_tab_effects","mdi:shimmer"],["scenes","picker_tab_scenes","mdi:palette-swatch-outline"]];function wo(i,e,t,{host:n=null}={}){let s=typeof customElements<"u"&&customElements.get("scenic-zha-light-picker")?document.createElement("scenic-zha-light-picker"):new Sn;return s.configure(i,e??null,t??null,{host:n}),s.open(),s}var Sn=class extends G{static styles=[be,Nt,Dt,gi,L`
       :host {
         display: block;
       }
       .lp {
         --tt-card: var(--ha-card-background, var(--card-background-color, #fff));
         --tt-groove: inset 0 1px 2px rgba(0, 0, 0, 0.14);
-        --light-rgb: ${r(AMBER.join(", "))};
+        --light-rgb: ${we(V.join(", "))};
         display: flex;
         flex-direction: column;
         color: var(--primary-text-color);
@@ -7411,852 +1660,28 @@
           transition: none !important;
         }
       }
-    `
-    ];
-    static properties = {
-      hass: { attribute: false },
-      zone: { attribute: false },
-      lamp: { attribute: false },
-      host: { attribute: false },
-      _tab: { state: true },
-      _pinging: { state: true },
-      _libraryLoaded: { state: true },
-      _syncRev: { state: true }
-    };
-    zid;
-    entityId;
-    sheet;
-    _closed;
-    _wheelPointer;
-    _ctPointer;
-    _ctX;
-    _briCtl;
-    _hsCtl;
-    _ctCtl;
-    _fxSpeedCtl;
-    _cmdSeq;
-    _clearingEffect;
-    _libraryLoading;
-    _presetsByBase;
-    _basesByKey;
-    _selectedEffectBase;
-    _pendingEffect;
-    _fxDraft;
-    _fxSpeedTouched;
-    _sceneTiles;
-    _scenesSig;
-    _caps;
-    _failedEffectImages;
-    constructor(hass, zone, lamp, { host = null } = {}) {
-      super();
-      this.hass = null;
-      this.zone = null;
-      this.lamp = null;
-      this.host = null;
-      this._tab = null;
-      this._pinging = false;
-      this._libraryLoaded = false;
-      this._syncRev = 0;
-      this.zid = "";
-      this.entityId = "";
-      this.sheet = null;
-      this._closed = false;
-      this._wheelPointer = null;
-      this._ctPointer = null;
-      this._ctX = null;
-      const expire = () => this._sync();
-      this._briCtl = makeThrottledControl((pct) => this._sendBrightness(pct), { onExpire: expire });
-      this._hsCtl = makeThrottledControl(
-        (hs) => this._sendLightCommand({ hs_color: [Math.round(hs.h * 10) / 10, Math.round(hs.s * 10) / 10] }),
-        { onExpire: expire }
-      );
-      this._ctCtl = makeThrottledControl(
-        (k2) => this._sendLightCommand({ color_temp_kelvin: k2 }),
-        {
-          onExpire: () => {
-            this._ctX = null;
-            this._sync();
-          }
-        }
-      );
-      this._fxSpeedCtl = makeThrottledControl((draft) => this._sendEffect(draft), { holdMs: 0 });
-      this._cmdSeq = 0;
-      this._clearingEffect = null;
-      this._libraryLoading = false;
-      this._presetsByBase = /* @__PURE__ */ new Map();
-      this._basesByKey = /* @__PURE__ */ new Map();
-      this._selectedEffectBase = null;
-      this._pendingEffect = null;
-      this._fxDraft = null;
-      this._fxSpeedTouched = false;
-      this._sceneTiles = [];
-      this._scenesSig = null;
-      this._caps = null;
-      this._failedEffectImages = /* @__PURE__ */ new Set();
-      if (hass !== void 0 || zone !== void 0 || lamp !== void 0) {
-        this.configure(hass ?? null, zone ?? null, lamp ?? null, { host });
-      }
-    }
-    configure(hass, zone, lamp, { host = null } = {}) {
-      this.hass = hass;
-      this.zone = zone;
-      this.zid = String(zone?.zone_id ?? "");
-      this.lamp = lamp;
-      this.entityId = lamp?.entity_id || "";
-      this.host = host;
-    }
-    _entityState() {
-      return this.hass?.states?.[this.entityId] || null;
-    }
-    _lampName() {
-      return this.lamp?.name || this._entityState()?.attributes?.friendly_name || this.entityId;
-    }
-    _zoneScenes() {
-      const list = shared.data?.zone_scenes?.[this.zid] ?? this.zone?.scenes;
-      return Array.isArray(list) ? list : [];
-    }
-    _activeEffect() {
-      const raw = shared.data?.lamp_effects?.[this.entityId];
-      return typeof raw === "string" && raw ? raw : null;
-    }
-    _effectBaseName(base) {
-      return base in EFFECT_META ? effectName(base, this.hass) : this._basesByKey.get(base)?.name || effectName(base, this.hass);
-    }
-    _effectBaseIcon(base) {
-      const entry = this._basesByKey.get(base);
-      return (entry ? sceneIcon(entry) : null) || EFFECT_META[base]?.icon || "mdi:shimmer";
-    }
-    _effectBaseImage(base) {
-      return sceneImageUrl(this._basesByKey.get(base)) || sceneImageUrl(this._zoneScenes().find((s4) => s4.kind === "effect" && s4.key === base)) || null;
-    }
-    _currentBrightnessPct() {
-      if (this._briCtl.value != null) return this._briCtl.value;
-      const st = this._entityState();
-      if (st?.state === "on" && typeof st.attributes?.brightness === "number") {
-        return Math.max(1, Math.min(100, Math.round(st.attributes.brightness / 255 * 100)));
-      }
-      return null;
-    }
-    _liveRgb(entityState, shownOn) {
-      if (this._hsCtl.value) return hsvToRgb(this._hsCtl.value.h, this._hsCtl.value.s / 100, 255);
-      if (this._ctCtl.value != null) return shownColour(kelvinToRgb(this._ctCtl.value) || AMBER);
-      if (!shownOn) return [...AMBER];
-      const liveRgb = stateRgb(entityState);
-      if (liveRgb) return shownColour(liveRgb);
-      const own = lampScene(this.entityId);
-      if (own) return barColourState(own, entityState, []).rgb;
-      return [...AMBER];
-    }
-    open() {
-      const st = this._entityState();
-      this._caps = lampCapabilities(this.lamp, st, this.zone);
-      const activeEffect = this._activeEffect();
-      this._tab = initialPickerTab(this._caps, st, {
-        activeEffect,
-        hasScenes: this._zoneScenes().length > 0
-      });
-      if (activeEffect) {
-        this._selectedEffectBase = activeEffect;
-        this._fxDraft = this._draftFromPreset(activeEffect, this._basesByKey.get(activeEffect));
-      }
-      this.sheet = openSheet({ title: "", label: this._lampName(), body: this, footer: null, wide: false });
-      this.sheet.addEventListener("close", () => this._cleanup(), { once: true });
-      openPickers.add(this);
-      if (this.hass) watchShared(this.hass, this);
-      if (this._closed) return;
-      this._sync();
-      if (this._tab === "effects") void this._ensureLibrary();
-    }
-    _cancelPendingTimers() {
-      this._briCtl.cancel();
-      this._hsCtl.cancel();
-      this._ctCtl.cancel();
-      this._fxSpeedCtl.cancel();
-      this._clearPendingEffect();
-      this._wheelPointer = null;
-      this._ctPointer = null;
-      this._ctX = null;
-    }
-    _cleanup() {
-      this._closed = true;
-      openPickers.delete(this);
-      unwatchShared(this);
-      this._cancelPendingTimers();
-      this._sceneTiles = [];
-      this.sheet = null;
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      if (!this._closed) {
-        this._cleanup();
-      }
-    }
-    setHass(hass) {
-      if (this._closed || !hass || this.hass === hass) return;
-      this.hass = hass;
-      for (const tile of this._sceneTiles) tile.hass = hass;
-      this._sync();
-    }
-    refreshShared() {
-      this._sharedChanged();
-    }
-    _sharedChanged() {
-      if (this._closed) return;
-      if (lastSetup) {
-        const freshZone = findZone(lastSetup, { zone_id: this.zid });
-        const freshLamp = freshZone && (freshZone.lamps || []).find((l4) => l4.entity_id === this.entityId);
-        if (!freshZone || !freshLamp) {
-          this.sheet?.close();
-          return;
-        }
-        this.zone = freshZone;
-        this.lamp = freshLamp;
-      }
-      for (const tile of this._sceneTiles) tile.refreshShared?.();
-      this._sync();
-    }
-    async _ensureLibrary() {
-      if (this._libraryLoaded || this._libraryLoading || !this.hass) return;
-      this._libraryLoading = true;
-      try {
-        const res = await this.hass.callWS({ type: `${DOMAIN}/library`, zone_id: this.zid });
-        if (this._closed) return;
-        const { basesByKey, presetsByBase } = indexLibraryEffects(res?.scenes);
-        this._basesByKey = basesByKey;
-        this._presetsByBase = presetsByBase;
-        preloadSceneImages(basesByKey.values());
-        this._libraryLoaded = true;
-        if (this._fxDraft && !this._fxDraft.fromLibrary) {
-          const base = this._fxDraft.base;
-          const preset = this._effectPresets(base)[0] || this._basesByKey.get(base);
-          if (preset) {
-            const prevSpeed = this._fxDraft.speed;
-            const nextDraft = this._draftFromPreset(base, preset);
-            if (this._fxSpeedCtl.dragging || this._fxSpeedTouched) nextDraft.speed = prevSpeed;
-            this._fxDraft = nextDraft;
-          }
-        }
-        this._sync();
-      } catch {
-      } finally {
-        this._libraryLoading = false;
-      }
-    }
-    _isOffline() {
-      return isLightOffline(this.entityId, this._entityState());
-    }
-    async _pingLamp() {
-      if (this._closed || !this.hass || this._pinging) return;
-      this._pinging = true;
-      this._sync();
-      try {
-        const res = await this.hass.callWS({ type: `${DOMAIN}/ping_lamp`, entity_id: this.entityId });
-        if (this._closed) return;
-        if (res?.reachable) {
-          clearLocalUnresponsive(this.entityId);
-        } else {
-          markLightUnresponsive(this.hass, this.entityId, { report: false });
-          toast(t3("picker_still_not_responding", this.hass, { name: this._lampName() }));
-        }
-      } catch (err) {
-        if (!this._closed) toast(errorText(err));
-      } finally {
-        this._pinging = false;
-        if (!this._closed) this._sync();
-      }
-    }
-    async _exitEffectIfActive(force = false) {
-      if (!force && !this._activeEffect()) return true;
-      if (!this.hass) return false;
-      const hass = this.hass;
-      if (!this._clearingEffect) {
-        this._clearingEffect = Promise.resolve(
-          hass.callWS({
-            type: `${DOMAIN}/set_lamp_effect`,
-            zone_id: this.zid,
-            entity_id: this.entityId,
-            base: null
-          })
-        ).then(
-          () => {
-            if (shared.data?.lamp_effects) delete shared.data.lamp_effects[this.entityId];
-            return true;
-          },
-          (err) => {
-            toast(errorText(err));
-            if (isDeliveryError(err)) markLightUnresponsive(hass, this.entityId, { report: false });
-            return false;
-          }
-        ).finally(() => {
-          this._clearingEffect = null;
-        });
-      }
-      return this._clearingEffect;
-    }
-    async _sendLightCommand(data) {
-      if (this._closed || !this.hass || this._isOffline()) return;
-      this._fxSpeedCtl.cancel();
-      const seq = ++this._cmdSeq;
-      const hadPendingEffect = Boolean(this._pendingEffect?.base);
-      this._clearPendingEffect();
-      const ok = await this._exitEffectIfActive(hadPendingEffect);
-      if (!ok || seq !== this._cmdSeq || this._closed || !this.hass) return;
-      try {
-        await this.hass.callService("light", "turn_on", data, { entity_id: this.entityId });
-      } catch (err) {
-        toast(errorText(err));
-        if (isDeliveryError(err)) markLightUnresponsive(this.hass, this.entityId);
-      }
-    }
-    _sendBrightness(pct) {
-      if (this._closed || !this.hass || this._isOffline()) return;
-      const hass = this.hass;
-      const brightness = pctToBri(pct, Boolean(this.lamp?.signify));
-      catchToast(hass.callService("light", "turn_on", { brightness }, { entity_id: this.entityId }), (err) => {
-        if (isDeliveryError(err)) markLightUnresponsive(hass, this.entityId);
-      });
-    }
-    _clearPendingEffect() {
-      if (this._pendingEffect?.timer != null) clearTimeout(this._pendingEffect.timer);
-      this._pendingEffect = null;
-    }
-    _effectiveEffect(serverEffect, unavailable = false) {
-      const serverBase = serverEffect || null;
-      if (unavailable) return null;
-      if (this._pendingEffect) {
-        if (serverBase === this._pendingEffect.base) {
-          this._clearPendingEffect();
-        } else {
-          return this._pendingEffect.base;
-        }
-      }
-      return serverBase;
-    }
-    _dispatchEffect(msg, base) {
-      if (!this.hass) return;
-      const hass = this.hass;
-      const seq = ++this._cmdSeq;
-      this._clearPendingEffect();
-      this._pendingEffect = { base, seq, timer: null };
-      const req = Promise.resolve(hass.callWS(msg)).then(() => {
-        if (this._pendingEffect?.seq !== seq || this._closed) return;
-        const timer = setTimeout(() => {
-          if (this._pendingEffect?.seq !== seq) return;
-          this._pendingEffect = null;
-          if (!this._closed) this._sync();
-        }, 1200);
-        timer?.unref?.();
-        this._pendingEffect.timer = timer;
-      });
-      catchToast(req, (err) => {
-        const rolledBack = this._pendingEffect?.seq === seq;
-        if (rolledBack) this._clearPendingEffect();
-        if (isDeliveryError(err)) markLightUnresponsive(hass, this.entityId, { report: false });
-        if (rolledBack && !this._closed) this._sync();
-      });
-    }
-    _sendEffect(draft) {
-      if (this._closed || !this.hass || !draft?.base || this._isOffline()) return;
-      const bri = this._currentBrightnessPct();
-      this._dispatchEffect(
-        {
-          type: `${DOMAIN}/set_lamp_effect`,
-          zone_id: this.zid,
-          entity_id: this.entityId,
-          base: draft.base,
-          speed: draft.speed,
-          ...bri ? { brightness: bri } : {},
-          ...effectColourPayload(draft)
-        },
-        draft.base
-      );
-    }
-    _stopEffect() {
-      if (this._closed || !this.hass || this._isOffline()) return;
-      this._fxSpeedCtl.cancel();
-      this._dispatchEffect(
-        {
-          type: `${DOMAIN}/set_lamp_effect`,
-          zone_id: this.zid,
-          entity_id: this.entityId,
-          base: null
-        },
-        null
-      );
-      this._sync();
-    }
-    _effectPresets(base) {
-      return filterEffectPresets(this._presetsByBase.get(base), base, Boolean(this._caps?.hasColor));
-    }
-    _draftFromPreset(base, preset) {
-      const caps = this._caps || { hasColor: true, hasCt: true, ctMin: CT_MIN_KELVIN, ctMax: CT_MAX_KELVIN };
-      const range = effectSpeedRange(this._basesByKey.get(base) || preset);
-      const ct = colorTempFromScene(preset);
-      const useWhite = Boolean(ct);
-      const kelvin = ct ? Math.max(caps.ctMin, Math.min(caps.ctMax, Math.round(ct.kelvin))) : void 0;
-      const rawXy = preset?.xy_colors?.[0];
-      const xy = !useWhite && caps.hasColor && Array.isArray(rawXy) && rawXy.length === 2 ? [rawXy[0], rawXy[1]] : null;
-      const fallbackRgbs = !useWhite && caps.hasColor && !xy && preset ? sceneRgbColors(preset) : [];
-      const rgb = Array.isArray(fallbackRgbs[0]) && fallbackRgbs[0].length >= 3 ? [fallbackRgbs[0][0], fallbackRgbs[0][1], fallbackRgbs[0][2]] : null;
-      const speed = (this._fxSpeedTouched || this._fxSpeedCtl.dragging) && typeof this._fxDraft?.speed === "number" && this._fxDraft.base === base ? this._fxDraft.speed : range.def;
-      return { base, speed, white: useWhite, kelvin, xy, rgb, fromLibrary: Boolean(preset) };
-    }
-    _selectTab(id) {
-      if (this._tab === id) return;
-      this._tab = id;
-      if (id === "effects") void this._ensureLibrary();
-      this._sync();
-    }
-    _sync() {
-      if (this._closed) return;
-      this._syncRev += 1;
-    }
-    _onHeaderToggle = () => {
-      const st = this._entityState();
-      if (!this.hass || this._isOffline()) return;
-      const hass = this.hass;
-      ++this._cmdSeq;
-      this._cancelPendingTimers();
-      const nextSvc = st?.state === "on" ? "turn_off" : "turn_on";
-      catchToast(hass.callService("light", nextSvc, {}, { entity_id: this.entityId }), (err) => {
-        if (isDeliveryError(err)) markLightUnresponsive(hass, this.entityId);
-      });
-      this._sync();
-    };
-    _onSettingsClick = () => {
-      const target = (this.host?.isConnected ? this.host : null) || document.querySelector("home-assistant");
-      const entityId = this.entityId;
-      this.sheet?.close();
-      target?.dispatchEvent(
-        new CustomEvent("hass-more-info", {
-          bubbles: true,
-          composed: true,
-          detail: { entityId }
-        })
-      );
-    };
-    _onCloseClick = () => {
-      this.sheet?.close();
-    };
-    _onBriInput = (ev) => {
-      const slider = ev.currentTarget;
-      const val = Math.max(1, Math.min(100, Math.round(Number(slider.value) || 1)));
-      this._briCtl.input(val);
-      this._sync();
-    };
-    _onBriChange = (ev) => {
-      const slider = ev.currentTarget;
-      const val = Math.max(1, Math.min(100, Math.round(Number(slider.value) || 1)));
-      this._briCtl.commit(val);
-      this._sync();
-    };
-    _currentHs(st = this._entityState()) {
-      const hs = this._hsCtl.value;
-      if (hs) return hs;
-      const attrs = st?.attributes;
-      const liveColor = attrs?.color_mode === "xy" ? stateRgb(st) : null;
-      if (liveColor) {
-        const [h3, s4] = rgbToHsv(liveColor);
-        return { h: h3, s: s4 * 100 };
-      }
-      if (Array.isArray(attrs?.hs_color) && attrs.hs_color.length >= 2) {
-        return { h: Number(attrs.hs_color[0]) || 0, s: Number(attrs.hs_color[1]) || 0 };
-      }
-      const fallback = stateRgb(st);
-      if (fallback) {
-        const [h3, s4] = rgbToHsv(fallback);
-        return { h: h3, s: s4 * 100 };
-      }
-      return { h: 35, s: 60 };
-    }
-    _onTabKeyDown = (ev) => {
-      if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight" && ev.key !== "Home" && ev.key !== "End") return;
-      const tabBar = ev.currentTarget;
-      const buttons = [...tabBar.querySelectorAll('[role="tab"]:not([hidden])')];
-      const idx = buttons.indexOf(ev.target);
-      if (idx < 0 || buttons.length < 2) return;
-      ev.preventDefault();
-      let nextIdx;
-      if (ev.key === "Home") nextIdx = 0;
-      else if (ev.key === "End") nextIdx = buttons.length - 1;
-      else nextIdx = (idx + (ev.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
-      const next = buttons[nextIdx];
-      next.focus();
-      next.click();
-    };
-    _pickWheel(wheel, ev, commit = false) {
-      const rect = wheel.getBoundingClientRect();
-      const r5 = rect.width / 2;
-      if (!(r5 > 0)) return;
-      const hs = wheelPointToHs(ev.clientX - (rect.left + r5), ev.clientY - (rect.top + r5), r5);
-      if (commit) this._hsCtl.commit(hs);
-      else this._hsCtl.input(hs, { drag: false });
-      this._sync();
-    }
-    _onWheelPointerDown = (ev) => {
-      if (ev.button !== 0 || this._isOffline()) return;
-      ev.preventDefault();
-      const wheel = ev.currentTarget;
-      this._wheelPointer = ev.pointerId;
-      try {
-        wheel.setPointerCapture(ev.pointerId);
-      } catch {
-      }
-      this._pickWheel(wheel, ev, false);
-    };
-    _onWheelPointerMove = (ev) => {
-      if (this._wheelPointer !== ev.pointerId) return;
-      this._pickWheel(ev.currentTarget, ev, false);
-    };
-    _onWheelPointerEnd = (ev) => {
-      if (this._wheelPointer !== ev.pointerId) return;
-      this._wheelPointer = null;
-      if (ev.type === "pointerup") {
-        this._pickWheel(ev.currentTarget, ev, true);
-      } else {
-        this._hsCtl.cancel();
-        this._sync();
-      }
-    };
-    _onWheelKeyDown = (ev) => {
-      if (this._isOffline()) return;
-      const hs = this._currentHs();
-      const hueStep = ev.shiftKey ? 2 : 10;
-      const wrapHue = (h3) => (h3 % 360 + 360) % 360;
-      const clampSat = (s4) => Math.max(0, Math.min(100, s4));
-      let nextHs;
-      if (ev.key === "ArrowLeft") {
-        nextHs = { h: wrapHue(hs.h - hueStep), s: hs.s };
-      } else if (ev.key === "ArrowRight") {
-        nextHs = { h: wrapHue(hs.h + hueStep), s: hs.s };
-      } else if (ev.key === "ArrowUp") {
-        nextHs = { h: hs.h, s: clampSat(hs.s + 10) };
-      } else if (ev.key === "ArrowDown") {
-        nextHs = { h: hs.h, s: clampSat(hs.s - 10) };
-      } else if (ev.key === "Home") {
-        nextHs = { h: hs.h, s: 0 };
-      } else if (ev.key === "End") {
-        nextHs = { h: hs.h, s: 100 };
-      } else {
-        return;
-      }
-      ev.preventDefault();
-      this._hsCtl.commit(nextHs);
-      this._sync();
-    };
-    _onSwatchClick = (sw) => {
-      if (this._isOffline()) return;
-      this._hsCtl.commit({ h: sw.hs[0], s: sw.hs[1] });
-      this._sync();
-    };
-    _pickCt(disc, ev, commit = false) {
-      const caps = this._caps;
-      if (!caps) return;
-      const rect = disc.getBoundingClientRect();
-      const r5 = rect.width / 2;
-      if (!(r5 > 0)) return;
-      const { kelvin, xPct } = ctDiscPointToKelvin(
-        ev.clientX - (rect.left + r5),
-        ev.clientY - (rect.top + r5),
-        r5,
-        caps.ctMin,
-        caps.ctMax
-      );
-      this._ctX = xPct;
-      if (commit) this._ctCtl.commit(kelvin);
-      else this._ctCtl.input(kelvin);
-      this._sync();
-    }
-    _onDiscPointerDown = (ev) => {
-      if (ev.button !== 0 || this._isOffline()) return;
-      ev.preventDefault();
-      const disc = ev.currentTarget;
-      this._ctPointer = ev.pointerId;
-      try {
-        disc.setPointerCapture(ev.pointerId);
-      } catch {
-      }
-      this._pickCt(disc, ev, false);
-    };
-    _onDiscPointerMove = (ev) => {
-      if (this._ctPointer !== ev.pointerId) return;
-      this._pickCt(ev.currentTarget, ev, false);
-    };
-    _onDiscPointerEnd = (ev) => {
-      if (this._ctPointer !== ev.pointerId) return;
-      this._ctPointer = null;
-      if (ev.type === "pointerup") {
-        this._pickCt(ev.currentTarget, ev, true);
-      } else {
-        this._ctCtl.cancel();
-        this._sync();
-      }
-    };
-    _onDiscKeyDown = (ev) => {
-      if (this._isOffline() || !this._caps) return;
-      const cur = this._ctCtl.value ?? this._entityState()?.attributes?.color_temp_kelvin ?? 2700;
-      let nextFrac;
-      if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") {
-        nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) - 0.02;
-      } else if (ev.key === "ArrowDown" || ev.key === "ArrowRight") {
-        nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) + 0.02;
-      } else if (ev.key === "PageUp") {
-        nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) - 0.1;
-      } else if (ev.key === "PageDown") {
-        nextFrac = kelvinToCtSliderFraction(cur, this._caps.ctMin, this._caps.ctMax) + 0.1;
-      } else if (ev.key === "Home") {
-        nextFrac = 0;
-      } else if (ev.key === "End") {
-        nextFrac = 1;
-      } else {
-        return;
-      }
-      ev.preventDefault();
-      this._ctX = null;
-      this._ctCtl.commit(ctSliderFractionToKelvin(nextFrac, this._caps.ctMin, this._caps.ctMax));
-      this._sync();
-    };
-    _onCtChipClick = (kelvin) => {
-      if (this._isOffline()) return;
-      this._ctX = null;
-      this._ctCtl.commit(kelvin);
-      this._sync();
-    };
-    _onSelectEffect = (base) => {
-      if (this._isOffline()) return;
-      this._fxSpeedCtl.cancel();
-      this._selectedEffectBase = base;
-      this._fxSpeedTouched = false;
-      const presets = this._effectPresets(base);
-      this._fxDraft = this._draftFromPreset(base, presets[0] || this._basesByKey.get(base));
-      this._sendEffect(this._fxDraft);
-      this._sync();
-    };
-    _onEffectImgLoad = (imgUrl) => {
-      if (!decodedSceneImages.has(imgUrl)) {
-        decodedSceneImages.add(imgUrl);
-        this._sync();
-      }
-    };
-    _onEffectImgError = (imgUrl) => {
-      if (!this._failedEffectImages.has(imgUrl)) {
-        this._failedEffectImages.add(imgUrl);
-        this._sync();
-      }
-    };
-    _onSelectPreset = (preset) => {
-      if (this._isOffline()) return;
-      const chosenBase = this._fxDraft?.base || this._selectedEffectBase;
-      if (!chosenBase) return;
-      this._fxSpeedCtl.cancel();
-      this._fxDraft = this._draftFromPreset(chosenBase, preset);
-      this._sendEffect(this._fxDraft);
-      this._sync();
-    };
-    _onEffectSpeedInput = (step) => {
-      if (!this._fxDraft) return;
-      const range = effectSpeedRange(this._basesByKey.get(this._fxDraft.base));
-      this._fxSpeedTouched = true;
-      this._fxDraft.speed = effectSpeedFromStep(step, range);
-      this._fxSpeedCtl.input(this._fxDraft);
-      this._sync();
-    };
-    _onEffectSpeedChange = (step) => {
-      if (!this._fxDraft) return;
-      const range = effectSpeedRange(this._basesByKey.get(this._fxDraft.base));
-      this._fxSpeedTouched = true;
-      this._fxDraft.speed = effectSpeedFromStep(step, range);
-      this._fxSpeedCtl.commit(this._fxDraft, { hold: false });
-      this._sync();
-    };
-    _onStopEffect = () => {
-      this._stopEffect();
-    };
-    _syncSceneTiles(zoneScenes) {
-      const layout = shared.data?.layouts?.[this.zid];
-      const { order } = sceneOrder(
-        zoneScenes.map((s4) => s4.key),
-        layout
-      );
-      const byKey = new Map(zoneScenes.map((s4) => [s4.key, s4]));
-      const ordered = order.map((k2) => byKey.get(k2)).filter((s4) => Boolean(s4));
-      const singleRoom = !this.zone?.umbrella && (this.zone?.lamps?.length ?? 0) === 1;
-      const target = singleRoom ? { kind: "room" } : { kind: "lamp", entity_id: this.entityId };
-      const sig = JSON.stringify([target, ordered]);
-      if (sig !== this._scenesSig) {
-        this._scenesSig = sig;
-        const existing = new Map(this._sceneTiles.map((t6) => [t6.scene?.key ?? t6._sceneKey, t6]));
-        this._sceneTiles = ordered.map((scene) => {
-          const config = {
-            type: "custom:scenic-zha-scene-tile",
-            zone_id: this.zid,
-            scene,
-            select_entity_id: this.zone?.select_entity_id || null,
-            room_light: this.zone?.light_entity_id || null,
-            ...singleRoom ? { member_entities: [this.entityId] } : {},
-            dynamic_switch: this.zone?.dynamic_switch_entity_id || null,
-            target
-          };
-          const tile = existing.get(scene.key) || document.createElement("scenic-zha-scene-tile");
-          tile._sceneKey = scene.key;
-          tile.setConfig(config);
-          if (this.hass) tile.hass = this.hass;
-          return tile;
-        });
-      }
-      return this._sceneTiles;
-    }
-    willUpdate(_changed) {
-      if (this._closed || !this.entityId) return;
-      const st = this._entityState();
-      const caps = this._caps = lampCapabilities(this.lamp, st, this.zone);
-      const zoneScenes = this._zoneScenes();
-      const availableTabs = [];
-      if (caps.hasColor) availableTabs.push("color");
-      if (caps.hasCt) availableTabs.push("temp");
-      if (caps.hasEffects) availableTabs.push("effects");
-      if (zoneScenes.length > 0) availableTabs.push("scenes");
-      if (!this._tab || !availableTabs.includes(this._tab)) {
-        this._tab = availableTabs[0] || null;
-        if (this._tab === "effects") void this._ensureLibrary();
-      }
-      if (this._tab === "scenes") {
-        this._syncSceneTiles(zoneScenes);
-      }
-    }
-    updated(_changed) {
-      if (this._tab === "effects") {
-        const imgs = this.renderRoot.querySelectorAll("img.lp-fx-img:not(.ready)");
-        let added = false;
-        for (const img of imgs) {
-          const src = img.getAttribute("src");
-          if (src && img.complete && img.naturalWidth > 0) {
-            decodedSceneImages.add(src);
-            added = true;
-          }
-        }
-        if (added) this._sync();
-      }
-    }
-    render() {
-      if (this._closed || !this.entityId) return A;
-      const st = this._entityState();
-      const caps = this._caps = this._caps || lampCapabilities(this.lamp, st, this.zone);
-      const zoneScenes = this._zoneScenes();
-      const stUnavailable = isStateUnavailable(st);
-      const unresponsive = !stUnavailable && isLampUnresponsive(this.entityId, st);
-      const unavailable = stUnavailable || unresponsive;
-      const actualOn = st?.state === "on";
-      const shownOn = !unavailable && (actualOn || this._briCtl.dragging || this._wheelPointer != null || this._ctPointer != null || this._ctCtl.dragging);
-      const serverEffect = shownOn ? this._activeEffect() : null;
-      const activeEffect = this._effectiveEffect(serverEffect, unavailable);
-      const rgb = this._liveRgb(st, shownOn);
-      const label = this._lampName();
-      const headIcon = st?.attributes?.icon || (unavailable ? unresponsive ? "mdi:lightbulb-alert-outline" : "mdi:lightbulb-off-outline" : shownOn ? "mdi:lightbulb" : "mdi:lightbulb-outline");
-      const livePct = this._currentBrightnessPct();
-      let subtitle;
-      if (unavailable) {
-        subtitle = unresponsive ? t3("state_not_responding", this.hass) : t3("state_unavailable", this.hass);
-      } else if (!shownOn) {
-        subtitle = t3("state_off", this.hass);
-      } else {
-        const pctStr = caps.dimmable && livePct ? `${livePct}%` : null;
-        let detail = null;
-        if (activeEffect) {
-          detail = this._effectBaseName(activeEffect);
-        } else {
-          const own = lampScene(this.entityId);
-          const singleRoom = !this.zone?.umbrella && (this.zone?.lamps?.length ?? 0) === 1;
-          const roomSc = singleRoom ? activeZoneScene(this.hass, this.zid, this.zone?.select_entity_id, this.zone?.scenes) : null;
-          if (own?.name) detail = own.name;
-          else if (roomSc?.name) detail = roomSc.name;
-          else if (this._ctCtl.value != null) detail = `${this._ctCtl.value} K`;
-          else if (st?.attributes?.color_mode === "color_temp" && typeof st.attributes?.color_temp_kelvin === "number") {
-            detail = `${Math.round(st.attributes.color_temp_kelvin)} K`;
-          }
-        }
-        subtitle = [pctStr, detail].filter(Boolean).join(" · ") || t3("state_on", this.hass);
-      }
-      const shownPct = shownOn ? livePct ?? 100 : 0;
-      const availableTabs = [];
-      if (caps.hasColor) availableTabs.push("color");
-      if (caps.hasCt) availableTabs.push("temp");
-      if (caps.hasEffects) availableTabs.push("effects");
-      if (zoneScenes.length > 0) availableTabs.push("scenes");
-      const activeTab = this._tab && availableTabs.includes(this._tab) ? this._tab : availableTabs[0] || null;
-      const hs = this._currentHs(st);
-      const wheelCoords = hsToWheelPct(hs.h, hs.s);
-      const wheelThumbRgb = hsvToRgb(hs.h, hs.s / 100, 255);
-      const rawK = this._ctCtl.value ?? st?.attributes?.color_temp_kelvin ?? 2700;
-      const kelvin = Math.max(caps.ctMin, Math.min(caps.ctMax, Math.round(Number(rawK) || 2700)));
-      const stops = [];
-      for (let i7 = 0; i7 <= 8; i7++) {
-        const sk = ctSliderFractionToKelvin(i7 / 8, caps.ctMin, caps.ctMax);
-        stops.push(`rgb(${(kelvinToRgb(sk) || AMBER).join(", ")}) ${Math.round(i7 / 8 * 100)}%`);
-      }
-      const ctGrad = `linear-gradient(180deg, ${stops.join(", ")})`;
-      const ctYPct = kelvinToCtSliderFraction(kelvin, caps.ctMin, caps.ctMax) * 100;
-      const maxDx = Math.sqrt(Math.max(0, 2500 - (ctYPct - 50) ** 2));
-      const ctXPct = Math.max(50 - maxDx, Math.min(50 + maxDx, this._ctX ?? 50));
-      const ctThumbRgb = kelvinToRgb(kelvin) || AMBER;
-      const ctChips = kelvinQuickChips(caps.ctMin, caps.ctMax, this.hass);
-      const activeBase = this._effectiveEffect(serverEffect, unavailable);
-      if (activeBase && !this._fxSpeedCtl.dragging && (!this._fxDraft || this._fxDraft.base !== activeBase)) {
-        this._selectedEffectBase = activeBase;
-        this._fxSpeedTouched = false;
-        const presets = this._effectPresets(activeBase);
-        this._fxDraft = this._draftFromPreset(activeBase, presets[0] || this._basesByKey.get(activeBase));
-      }
-      const rawChosen = activeBase || this._selectedEffectBase;
-      const chosenBase = rawChosen && caps.effectKeys.includes(rawChosen) ? rawChosen : null;
-      if (chosenBase && (!this._fxDraft || this._fxDraft.base !== chosenBase)) {
-        const presets = this._effectPresets(chosenBase);
-        this._fxDraft = this._draftFromPreset(chosenBase, presets[0] || this._basesByKey.get(chosenBase));
-      }
-      const fxPresets = chosenBase ? this._effectPresets(chosenBase) : [];
-      const fxRange = chosenBase ? effectSpeedRange(this._basesByKey.get(chosenBase)) : { min: 0, max: 1, def: 0.5 };
-      const fxSpdStep = this._fxDraft ? nearestEffectSpeedStep(this._fxDraft.speed, fxRange) : 1;
-      const effectButtons = caps.effectKeys.map((base) => {
-        const imgUrl = this._effectBaseImage(base);
-        return {
-          base,
-          name: this._effectBaseName(base),
-          icon: this._effectBaseIcon(base),
-          imgUrl,
-          imgFailed: Boolean(imgUrl && this._failedEffectImages.has(imgUrl)),
-          imgReady: Boolean(imgUrl && decodedSceneImages.has(imgUrl)),
-          active: activeBase === base
-        };
-      });
-      const lpClasses = ["lp", shownOn ? "on" : "", unavailable ? "unavailable" : ""].filter(Boolean).join(" ");
-      const lpStyles = {
-        "--light-rgb": rgb.join(", "),
-        "--bulb-ink": inkFor(rgb)
-      };
-      const settingsLabel = t3("picker_entity_settings", this.hass);
-      const closeLabel = t3("common_close", this.hass);
-      return b2`
-      <div class=${lpClasses} style=${o5(lpStyles)}>
+    `];static properties={hass:{attribute:!1},zone:{attribute:!1},lamp:{attribute:!1},host:{attribute:!1},_tab:{state:!0},_pinging:{state:!0},_libraryLoaded:{state:!0},_syncRev:{state:!0}};zid;entityId;sheet;_closed;_wheelPointer;_ctPointer;_ctX;_briCtl;_hsCtl;_ctCtl;_fxSpeedCtl;_cmdSeq;_clearingEffect;_libraryLoading;_presetsByBase;_basesByKey;_selectedEffectBase;_pendingEffect;_fxDraft;_fxSpeedTouched;_sceneTiles;_scenesSig;_caps;_failedEffectImages;constructor(e,t,n,{host:s=null}={}){super(),this.hass=null,this.zone=null,this.lamp=null,this.host=null,this._tab=null,this._pinging=!1,this._libraryLoaded=!1,this._syncRev=0,this.zid="",this.entityId="",this.sheet=null,this._closed=!1,this._wheelPointer=null,this._ctPointer=null,this._ctX=null;let r=()=>this._sync();this._briCtl=xn(o=>this._sendBrightness(o),{onExpire:r}),this._hsCtl=xn(o=>this._sendLightCommand({hs_color:[Math.round(o.h*10)/10,Math.round(o.s*10)/10]}),{onExpire:r}),this._ctCtl=xn(o=>this._sendLightCommand({color_temp_kelvin:o}),{onExpire:()=>{this._ctX=null,this._sync()}}),this._fxSpeedCtl=xn(o=>this._sendEffect(o),{holdMs:0}),this._cmdSeq=0,this._clearingEffect=null,this._libraryLoading=!1,this._presetsByBase=new Map,this._basesByKey=new Map,this._selectedEffectBase=null,this._pendingEffect=null,this._fxDraft=null,this._fxSpeedTouched=!1,this._sceneTiles=[],this._scenesSig=null,this._caps=null,this._failedEffectImages=new Set,(e!==void 0||t!==void 0||n!==void 0)&&this.configure(e??null,t??null,n??null,{host:s})}configure(e,t,n,{host:s=null}={}){this.hass=e,this.zone=t,this.zid=String(t?.zone_id??""),this.lamp=n,this.entityId=n?.entity_id||"",this.host=s}_entityState(){return this.hass?.states?.[this.entityId]||null}_lampName(){return this.lamp?.name||this._entityState()?.attributes?.friendly_name||this.entityId}_zoneScenes(){let e=S.data?.zone_scenes?.[this.zid]??this.zone?.scenes;return Array.isArray(e)?e:[]}_activeEffect(){let e=S.data?.lamp_effects?.[this.entityId];return typeof e=="string"&&e?e:null}_effectBaseName(e){return e in Si?Ls(e,this.hass):this._basesByKey.get(e)?.name||Ls(e,this.hass)}_effectBaseIcon(e){let t=this._basesByKey.get(e);return(t?Ct(t):null)||Si[e]?.icon||"mdi:shimmer"}_effectBaseImage(e){return $e(this._basesByKey.get(e))||$e(this._zoneScenes().find(t=>t.kind==="effect"&&t.key===e))||null}_currentBrightnessPct(){if(this._briCtl.value!=null)return this._briCtl.value;let e=this._entityState();return e?.state==="on"&&typeof e.attributes?.brightness=="number"?Math.max(1,Math.min(100,Math.round(e.attributes.brightness/255*100))):null}_liveRgb(e,t){if(this._hsCtl.value)return he(this._hsCtl.value.h,this._hsCtl.value.s/100,255);if(this._ctCtl.value!=null)return Ee(q(this._ctCtl.value)||V);if(!t)return[...V];let n=Ve(e);if(n)return Ee(n);let s=mt(this.entityId);return s?On(s,e,[]).rgb:[...V]}open(){let e=this._entityState();this._caps=ki(this.lamp,e,this.zone);let t=this._activeEffect();this._tab=_o(this._caps,e,{activeEffect:t,hasScenes:this._zoneScenes().length>0}),t&&(this._selectedEffectBase=t,this._fxDraft=this._draftFromPreset(t,this._basesByKey.get(t))),this.sheet=Le({title:"",label:this._lampName(),body:this,footer:null,wide:!1}),this.sheet.addEventListener("close",()=>this._cleanup(),{once:!0}),Ie.add(this),this.hass&&_e(this.hass,this),!this._closed&&(this._sync(),this._tab==="effects"&&this._ensureLibrary())}_cancelPendingTimers(){this._briCtl.cancel(),this._hsCtl.cancel(),this._ctCtl.cancel(),this._fxSpeedCtl.cancel(),this._clearPendingEffect(),this._wheelPointer=null,this._ctPointer=null,this._ctX=null}_cleanup(){this._closed=!0,Ie.delete(this),Xe(this),this._cancelPendingTimers(),this._sceneTiles=[],this.sheet=null}disconnectedCallback(){super.disconnectedCallback(),this._closed||this._cleanup()}setHass(e){if(!(this._closed||!e||this.hass===e)){this.hass=e;for(let t of this._sceneTiles)t.hass=e;this._sync()}}refreshShared(){this._sharedChanged()}_sharedChanged(){if(!this._closed){if(I){let e=ve(I,{zone_id:this.zid}),t=e&&(e.lamps||[]).find(n=>n.entity_id===this.entityId);if(!e||!t){this.sheet?.close();return}this.zone=e,this.lamp=t}for(let e of this._sceneTiles)e.refreshShared?.();this._sync()}}async _ensureLibrary(){if(!(this._libraryLoaded||this._libraryLoading||!this.hass)){this._libraryLoading=!0;try{let e=await this.hass.callWS({type:`${P}/library`,zone_id:this.zid});if(this._closed)return;let{basesByKey:t,presetsByBase:n}=qn(e?.scenes);if(this._basesByKey=t,this._presetsByBase=n,Rt(t.values()),this._libraryLoaded=!0,this._fxDraft&&!this._fxDraft.fromLibrary){let s=this._fxDraft.base,r=this._effectPresets(s)[0]||this._basesByKey.get(s);if(r){let o=this._fxDraft.speed,l=this._draftFromPreset(s,r);(this._fxSpeedCtl.dragging||this._fxSpeedTouched)&&(l.speed=o),this._fxDraft=l}}this._sync()}catch{}finally{this._libraryLoading=!1}}}_isOffline(){return Ae(this.entityId,this._entityState())}async _pingLamp(){if(!(this._closed||!this.hass||this._pinging)){this._pinging=!0,this._sync();try{let e=await this.hass.callWS({type:`${P}/ping_lamp`,entity_id:this.entityId});if(this._closed)return;e?.reachable?Dr(this.entityId):(de(this.hass,this.entityId,{report:!1}),Z(u("picker_still_not_responding",this.hass,{name:this._lampName()})))}catch(e){this._closed||Z(ee(e))}finally{this._pinging=!1,this._closed||this._sync()}}}async _exitEffectIfActive(e=!1){if(!e&&!this._activeEffect())return!0;if(!this.hass)return!1;let t=this.hass;return this._clearingEffect||(this._clearingEffect=Promise.resolve(t.callWS({type:`${P}/set_lamp_effect`,zone_id:this.zid,entity_id:this.entityId,base:null})).then(()=>(S.data?.lamp_effects&&delete S.data.lamp_effects[this.entityId],!0),n=>(Z(ee(n)),ge(n)&&de(t,this.entityId,{report:!1}),!1)).finally(()=>{this._clearingEffect=null})),this._clearingEffect}async _sendLightCommand(e){if(this._closed||!this.hass||this._isOffline())return;this._fxSpeedCtl.cancel();let t=++this._cmdSeq,n=!!this._pendingEffect?.base;if(this._clearPendingEffect(),!(!await this._exitEffectIfActive(n)||t!==this._cmdSeq||this._closed||!this.hass))try{await this.hass.callService("light","turn_on",e,{entity_id:this.entityId})}catch(r){Z(ee(r)),ge(r)&&de(this.hass,this.entityId)}}_sendBrightness(e){if(this._closed||!this.hass||this._isOffline())return;let t=this.hass,n=Ft(e,!!this.lamp?.signify);te(t.callService("light","turn_on",{brightness:n},{entity_id:this.entityId}),s=>{ge(s)&&de(t,this.entityId)})}_clearPendingEffect(){this._pendingEffect?.timer!=null&&clearTimeout(this._pendingEffect.timer),this._pendingEffect=null}_effectiveEffect(e,t=!1){let n=e||null;if(t)return null;if(this._pendingEffect)if(n===this._pendingEffect.base)this._clearPendingEffect();else return this._pendingEffect.base;return n}_dispatchEffect(e,t){if(!this.hass)return;let n=this.hass,s=++this._cmdSeq;this._clearPendingEffect(),this._pendingEffect={base:t,seq:s,timer:null};let r=Promise.resolve(n.callWS(e)).then(()=>{if(this._pendingEffect?.seq!==s||this._closed)return;let o=setTimeout(()=>{this._pendingEffect?.seq===s&&(this._pendingEffect=null,this._closed||this._sync())},1200);o?.unref?.(),this._pendingEffect.timer=o});te(r,o=>{let l=this._pendingEffect?.seq===s;l&&this._clearPendingEffect(),ge(o)&&de(n,this.entityId,{report:!1}),l&&!this._closed&&this._sync()})}_sendEffect(e){if(this._closed||!this.hass||!e?.base||this._isOffline())return;let t=this._currentBrightnessPct();this._dispatchEffect({type:`${P}/set_lamp_effect`,zone_id:this.zid,entity_id:this.entityId,base:e.base,speed:e.speed,...t?{brightness:t}:{},...Xn(e)},e.base)}_stopEffect(){this._closed||!this.hass||this._isOffline()||(this._fxSpeedCtl.cancel(),this._dispatchEffect({type:`${P}/set_lamp_effect`,zone_id:this.zid,entity_id:this.entityId,base:null},null),this._sync())}_effectPresets(e){return Zn(this._presetsByBase.get(e),e,!!this._caps?.hasColor)}_draftFromPreset(e,t){let n=this._caps||{hasColor:!0,hasCt:!0,ctMin:se,ctMax:re},s=ct(this._basesByKey.get(e)||t),r=ze(t),o=!!r,l=r?Math.max(n.ctMin,Math.min(n.ctMax,Math.round(r.kelvin))):void 0,a=t?.xy_colors?.[0],c=!o&&n.hasColor&&Array.isArray(a)&&a.length===2?[a[0],a[1]]:null,d=!o&&n.hasColor&&!c&&t?ke(t):[],h=Array.isArray(d[0])&&d[0].length>=3?[d[0][0],d[0][1],d[0][2]]:null,p=(this._fxSpeedTouched||this._fxSpeedCtl.dragging)&&typeof this._fxDraft?.speed=="number"&&this._fxDraft.base===e?this._fxDraft.speed:s.def;return{base:e,speed:p,white:o,kelvin:l,xy:c,rgb:h,fromLibrary:!!t}}_selectTab(e){this._tab!==e&&(this._tab=e,e==="effects"&&this._ensureLibrary(),this._sync())}_sync(){this._closed||(this._syncRev+=1)}_onHeaderToggle=()=>{let e=this._entityState();if(!this.hass||this._isOffline())return;let t=this.hass;++this._cmdSeq,this._cancelPendingTimers();let n=e?.state==="on"?"turn_off":"turn_on";te(t.callService("light",n,{},{entity_id:this.entityId}),s=>{ge(s)&&de(t,this.entityId)}),this._sync()};_onSettingsClick=()=>{let e=(this.host?.isConnected?this.host:null)||document.querySelector("home-assistant"),t=this.entityId;this.sheet?.close(),e?.dispatchEvent(new CustomEvent("hass-more-info",{bubbles:!0,composed:!0,detail:{entityId:t}}))};_onCloseClick=()=>{this.sheet?.close()};_onBriInput=e=>{let t=e.currentTarget,n=Math.max(1,Math.min(100,Math.round(Number(t.value)||1)));this._briCtl.input(n),this._sync()};_onBriChange=e=>{let t=e.currentTarget,n=Math.max(1,Math.min(100,Math.round(Number(t.value)||1)));this._briCtl.commit(n),this._sync()};_currentHs(e=this._entityState()){let t=this._hsCtl.value;if(t)return t;let n=e?.attributes,s=n?.color_mode==="xy"?Ve(e):null;if(s){let[o,l]=le(s);return{h:o,s:l*100}}if(Array.isArray(n?.hs_color)&&n.hs_color.length>=2)return{h:Number(n.hs_color[0])||0,s:Number(n.hs_color[1])||0};let r=Ve(e);if(r){let[o,l]=le(r);return{h:o,s:l*100}}return{h:35,s:60}}_onTabKeyDown=e=>{if(e.key!=="ArrowLeft"&&e.key!=="ArrowRight"&&e.key!=="Home"&&e.key!=="End")return;let n=[...e.currentTarget.querySelectorAll('[role="tab"]:not([hidden])')],s=n.indexOf(e.target);if(s<0||n.length<2)return;e.preventDefault();let r;e.key==="Home"?r=0:e.key==="End"?r=n.length-1:r=(s+(e.key==="ArrowRight"?1:-1)+n.length)%n.length;let o=n[r];o.focus(),o.click()};_pickWheel(e,t,n=!1){let s=e.getBoundingClientRect(),r=s.width/2;if(!(r>0))return;let o=mo(t.clientX-(s.left+r),t.clientY-(s.top+r),r);n?this._hsCtl.commit(o):this._hsCtl.input(o,{drag:!1}),this._sync()}_onWheelPointerDown=e=>{if(e.button!==0||this._isOffline())return;e.preventDefault();let t=e.currentTarget;this._wheelPointer=e.pointerId;try{t.setPointerCapture(e.pointerId)}catch{}this._pickWheel(t,e,!1)};_onWheelPointerMove=e=>{this._wheelPointer===e.pointerId&&this._pickWheel(e.currentTarget,e,!1)};_onWheelPointerEnd=e=>{this._wheelPointer===e.pointerId&&(this._wheelPointer=null,e.type==="pointerup"?this._pickWheel(e.currentTarget,e,!0):(this._hsCtl.cancel(),this._sync()))};_onWheelKeyDown=e=>{if(this._isOffline())return;let t=this._currentHs(),n=e.shiftKey?2:10,s=l=>(l%360+360)%360,r=l=>Math.max(0,Math.min(100,l)),o;if(e.key==="ArrowLeft")o={h:s(t.h-n),s:t.s};else if(e.key==="ArrowRight")o={h:s(t.h+n),s:t.s};else if(e.key==="ArrowUp")o={h:t.h,s:r(t.s+10)};else if(e.key==="ArrowDown")o={h:t.h,s:r(t.s-10)};else if(e.key==="Home")o={h:t.h,s:0};else if(e.key==="End")o={h:t.h,s:100};else return;e.preventDefault(),this._hsCtl.commit(o),this._sync()};_onSwatchClick=e=>{this._isOffline()||(this._hsCtl.commit({h:e.hs[0],s:e.hs[1]}),this._sync())};_pickCt(e,t,n=!1){let s=this._caps;if(!s)return;let r=e.getBoundingClientRect(),o=r.width/2;if(!(o>0))return;let{kelvin:l,xPct:a}=go(t.clientX-(r.left+o),t.clientY-(r.top+o),o,s.ctMin,s.ctMax);this._ctX=a,n?this._ctCtl.commit(l):this._ctCtl.input(l),this._sync()}_onDiscPointerDown=e=>{if(e.button!==0||this._isOffline())return;e.preventDefault();let t=e.currentTarget;this._ctPointer=e.pointerId;try{t.setPointerCapture(e.pointerId)}catch{}this._pickCt(t,e,!1)};_onDiscPointerMove=e=>{this._ctPointer===e.pointerId&&this._pickCt(e.currentTarget,e,!1)};_onDiscPointerEnd=e=>{this._ctPointer===e.pointerId&&(this._ctPointer=null,e.type==="pointerup"?this._pickCt(e.currentTarget,e,!0):(this._ctCtl.cancel(),this._sync()))};_onDiscKeyDown=e=>{if(this._isOffline()||!this._caps)return;let t=this._ctCtl.value??this._entityState()?.attributes?.color_temp_kelvin??2700,n;if(e.key==="ArrowUp"||e.key==="ArrowLeft")n=Wt(t,this._caps.ctMin,this._caps.ctMax)-.02;else if(e.key==="ArrowDown"||e.key==="ArrowRight")n=Wt(t,this._caps.ctMin,this._caps.ctMax)+.02;else if(e.key==="PageUp")n=Wt(t,this._caps.ctMin,this._caps.ctMax)-.1;else if(e.key==="PageDown")n=Wt(t,this._caps.ctMin,this._caps.ctMax)+.1;else if(e.key==="Home")n=0;else if(e.key==="End")n=1;else return;e.preventDefault(),this._ctX=null,this._ctCtl.commit(wi(n,this._caps.ctMin,this._caps.ctMax)),this._sync()};_onCtChipClick=e=>{this._isOffline()||(this._ctX=null,this._ctCtl.commit(e),this._sync())};_onSelectEffect=e=>{if(this._isOffline())return;this._fxSpeedCtl.cancel(),this._selectedEffectBase=e,this._fxSpeedTouched=!1;let t=this._effectPresets(e);this._fxDraft=this._draftFromPreset(e,t[0]||this._basesByKey.get(e)),this._sendEffect(this._fxDraft),this._sync()};_onEffectImgLoad=e=>{J.has(e)||(J.add(e),this._sync())};_onEffectImgError=e=>{this._failedEffectImages.has(e)||(this._failedEffectImages.add(e),this._sync())};_onSelectPreset=e=>{if(this._isOffline())return;let t=this._fxDraft?.base||this._selectedEffectBase;t&&(this._fxSpeedCtl.cancel(),this._fxDraft=this._draftFromPreset(t,e),this._sendEffect(this._fxDraft),this._sync())};_onEffectSpeedInput=e=>{if(!this._fxDraft)return;let t=ct(this._basesByKey.get(this._fxDraft.base));this._fxSpeedTouched=!0,this._fxDraft.speed=an(e,t),this._fxSpeedCtl.input(this._fxDraft),this._sync()};_onEffectSpeedChange=e=>{if(!this._fxDraft)return;let t=ct(this._basesByKey.get(this._fxDraft.base));this._fxSpeedTouched=!0,this._fxDraft.speed=an(e,t),this._fxSpeedCtl.commit(this._fxDraft,{hold:!1}),this._sync()};_onStopEffect=()=>{this._stopEffect()};_syncSceneTiles(e){let t=S.data?.layouts?.[this.zid],{order:n}=Wn(e.map(c=>c.key),t),s=new Map(e.map(c=>[c.key,c])),r=n.map(c=>s.get(c)).filter(c=>!!c),o=!this.zone?.umbrella&&(this.zone?.lamps?.length??0)===1,l=o?{kind:"room"}:{kind:"lamp",entity_id:this.entityId},a=JSON.stringify([l,r]);if(a!==this._scenesSig){this._scenesSig=a;let c=new Map(this._sceneTiles.map(d=>[d.scene?.key??d._sceneKey,d]));this._sceneTiles=r.map(d=>{let h={type:"custom:scenic-zha-scene-tile",zone_id:this.zid,scene:d,select_entity_id:this.zone?.select_entity_id||null,room_light:this.zone?.light_entity_id||null,...o?{member_entities:[this.entityId]}:{},dynamic_switch:this.zone?.dynamic_switch_entity_id||null,target:l},p=c.get(d.key)||document.createElement("scenic-zha-scene-tile");return p._sceneKey=d.key,p.setConfig(h),this.hass&&(p.hass=this.hass),p})}return this._sceneTiles}willUpdate(e){if(this._closed||!this.entityId)return;let t=this._entityState(),n=this._caps=ki(this.lamp,t,this.zone),s=this._zoneScenes(),r=[];n.hasColor&&r.push("color"),n.hasCt&&r.push("temp"),n.hasEffects&&r.push("effects"),s.length>0&&r.push("scenes"),(!this._tab||!r.includes(this._tab))&&(this._tab=r[0]||null,this._tab==="effects"&&this._ensureLibrary()),this._tab==="scenes"&&this._syncSceneTiles(s)}updated(e){if(this._tab==="effects"){let t=this.renderRoot.querySelectorAll("img.lp-fx-img:not(.ready)"),n=!1;for(let s of t){let r=s.getAttribute("src");r&&s.complete&&s.naturalWidth>0&&(J.add(r),n=!0)}n&&this._sync()}}render(){if(this._closed||!this.entityId)return x;let e=this._entityState(),t=this._caps=this._caps||ki(this.lamp,e,this.zone),n=this._zoneScenes(),s=Q(e),r=!s&&dn(this.entityId,e),o=s||r,l=e?.state==="on",a=!o&&(l||this._briCtl.dragging||this._wheelPointer!=null||this._ctPointer!=null||this._ctCtl.dragging),c=a?this._activeEffect():null,d=this._effectiveEffect(c,o),h=this._liveRgb(e,a),p=this._lampName(),m=e?.attributes?.icon||(o?r?"mdi:lightbulb-alert-outline":"mdi:lightbulb-off-outline":a?"mdi:lightbulb":"mdi:lightbulb-outline"),f=this._currentBrightnessPct(),_;if(o)_=r?u("state_not_responding",this.hass):u("state_unavailable",this.hass);else if(!a)_=u("state_off",this.hass);else{let K=t.dimmable&&f?`${f}%`:null,Y=null;if(d)Y=this._effectBaseName(d);else{let Rn=mt(this.entityId),qt=!this.zone?.umbrella&&(this.zone?.lamps?.length??0)===1?Ye(this.hass,this.zid,this.zone?.select_entity_id,this.zone?.scenes):null;Rn?.name?Y=Rn.name:qt?.name?Y=qt.name:this._ctCtl.value!=null?Y=`${this._ctCtl.value} K`:e?.attributes?.color_mode==="color_temp"&&typeof e.attributes?.color_temp_kelvin=="number"&&(Y=`${Math.round(e.attributes.color_temp_kelvin)} K`)}_=[K,Y].filter(Boolean).join(" · ")||u("state_on",this.hass)}let b=a?f??100:0,g=[];t.hasColor&&g.push("color"),t.hasCt&&g.push("temp"),t.hasEffects&&g.push("effects"),n.length>0&&g.push("scenes");let v=this._tab&&g.includes(this._tab)?this._tab:g[0]||null,E=this._currentHs(e),C=fo(E.h,E.s),$=he(E.h,E.s/100,255),A=this._ctCtl.value??e?.attributes?.color_temp_kelvin??2700,z=Math.max(t.ctMin,Math.min(t.ctMax,Math.round(Number(A)||2700))),T=[];for(let K=0;K<=8;K++){let Y=wi(K/8,t.ctMin,t.ctMax);T.push(`rgb(${(q(Y)||V).join(", ")}) ${Math.round(K/8*100)}%`)}let O=`linear-gradient(180deg, ${T.join(", ")})`,H=Wt(z,t.ctMin,t.ctMax)*100,D=Math.sqrt(Math.max(0,2500-(H-50)**2)),k=Math.max(50-D,Math.min(50+D,this._ctX??50)),R=q(z)||V,M=bo(t.ctMin,t.ctMax,this.hass),B=this._effectiveEffect(c,o);if(B&&!this._fxSpeedCtl.dragging&&(!this._fxDraft||this._fxDraft.base!==B)){this._selectedEffectBase=B,this._fxSpeedTouched=!1;let K=this._effectPresets(B);this._fxDraft=this._draftFromPreset(B,K[0]||this._basesByKey.get(B))}let N=B||this._selectedEffectBase,W=N&&t.effectKeys.includes(N)?N:null;if(W&&(!this._fxDraft||this._fxDraft.base!==W)){let K=this._effectPresets(W);this._fxDraft=this._draftFromPreset(W,K[0]||this._basesByKey.get(W))}let Vt=W?this._effectPresets(W):[],et=W?ct(this._basesByKey.get(W)):{min:0,max:1,def:.5},jt=this._fxDraft?on(this._fxDraft.speed,et):1,Fi=t.effectKeys.map(K=>{let Y=this._effectBaseImage(K);return{base:K,name:this._effectBaseName(K),icon:this._effectBaseIcon(K),imgUrl:Y,imgFailed:!!(Y&&this._failedEffectImages.has(Y)),imgReady:!!(Y&&J.has(Y)),active:B===K}}),Tn=["lp",a?"on":"",o?"unavailable":""].filter(Boolean).join(" "),$n={"--light-rgb":h.join(", "),"--bulb-ink":Be(h)},Gt=u("picker_entity_settings",this.hass),Ks=u("common_close",this.hass);return y`
+      <div class=${Tn} style=${j($n)}>
         <div class="lp-head">
           <button
             type="button"
             class="badge light lp-ic"
-            ?disabled=${unavailable}
-            aria-pressed=${String(shownOn)}
-            aria-label=${t3("state_toggle_name", this.hass, { name: label })}
+            ?disabled=${o}
+            aria-pressed=${String(a)}
+            aria-label=${u("state_toggle_name",this.hass,{name:p})}
             @click=${this._onHeaderToggle}
           >
-            <ha-icon icon=${headIcon}></ha-icon>
+            <ha-icon icon=${m}></ha-icon>
           </button>
           <div class="lp-titles">
-            <div class="lp-name">${label}</div>
-            <div class="lp-sub">${subtitle}</div>
+            <div class="lp-name">${p}</div>
+            <div class="lp-sub">${_}</div>
           </div>
           <button
             type="button"
             class="lp-act"
-            title=${settingsLabel}
-            aria-label=${settingsLabel}
+            title=${Gt}
+            aria-label=${Gt}
             @click=${this._onSettingsClick}
           >
             <ha-icon icon="mdi:cog"></ha-icon>
@@ -8264,529 +1689,81 @@
           <button
             type="button"
             class="lp-act"
-            title=${closeLabel}
-            aria-label=${closeLabel}
+            title=${Ks}
+            aria-label=${Ks}
             @click=${this._onCloseClick}
           >
             <ha-icon icon="mdi:close"></ha-icon>
           </button>
         </div>
 
-        <div class="lp-offline" ?hidden=${!unavailable}>
+        <div class="lp-offline" ?hidden=${!o}>
           <ha-icon icon="mdi:alert-circle-outline"></ha-icon>
           <span class="lp-offline-msg">
-            ${unresponsive ? t3("picker_not_responding_msg", this.hass) : t3("picker_offline_msg", this.hass)}
+            ${r?u("picker_not_responding_msg",this.hass):u("picker_offline_msg",this.hass)}
           </span>
           <button
             type="button"
             class="lp-retry"
             ?disabled=${this._pinging}
-            @click=${() => void this._pingLamp()}
+            @click=${()=>{this._pingLamp()}}
           >
-            ${this._pinging ? t3("picker_checking", this.hass) : t3("picker_retry", this.hass)}
+            ${this._pinging?u("picker_checking",this.hass):u("picker_retry",this.hass)}
           </button>
         </div>
 
-        <div class="lp-bar" ?hidden=${!caps.dimmable}>
+        <div class="lp-bar" ?hidden=${!t.dimmable}>
           <input
             type="range"
             class="lp-bri"
             min="1"
             max="100"
             step="1"
-            ?disabled=${unavailable}
-            aria-label=${t3("state_brightness_of_name", this.hass, { name: label })}
-            aria-valuetext=${unavailable ? "—" : shownOn ? `${shownPct}%` : t3("state_off", this.hass)}
-            value=${this._briCtl.dragging ? A : String(shownPct || 1)}
-            .value=${this._briCtl.dragging ? A : l3(String(shownPct || 1))}
-            style=${`--pct: ${shownPct}%`}
+            ?disabled=${o}
+            aria-label=${u("state_brightness_of_name",this.hass,{name:p})}
+            aria-valuetext=${o?"—":a?`${b}%`:u("state_off",this.hass)}
+            value=${this._briCtl.dragging?x:String(b||1)}
+            .value=${this._briCtl.dragging?x:U(String(b||1))}
+            style=${`--pct: ${b}%`}
             @input=${this._onBriInput}
             @change=${this._onBriChange}
           />
-          <span class="lp-pct">${unavailable ? "—" : shownOn ? `${shownPct}%` : t3("state_off", this.hass)}</span>
+          <span class="lp-pct">${o?"—":a?`${b}%`:u("state_off",this.hass)}</span>
         </div>
 
         <div
           class="lp-tabs"
           role="tablist"
-          ?hidden=${availableTabs.length < 2}
+          ?hidden=${g.length<2}
           @keydown=${this._onTabKeyDown}
         >
-          ${TAB_DEFS.map(([id, tabKey, icon]) => {
-        const has = availableTabs.includes(id);
-        const selected = id === activeTab;
-        return b2`
+          ${Ba.map(([K,Y,Rn])=>{let Fs=g.includes(K),qt=K===v;return y`
               <button
                 type="button"
                 class="lp-tab"
                 role="tab"
-                id=${`lp-tab-${id}`}
-                aria-controls=${`lp-panel-${id}`}
-                tabindex=${selected ? 0 : -1}
-                ?hidden=${!has}
-                aria-selected=${String(selected)}
-                @click=${() => this._selectTab(id)}
+                id=${`lp-tab-${K}`}
+                aria-controls=${`lp-panel-${K}`}
+                tabindex=${qt?0:-1}
+                ?hidden=${!Fs}
+                aria-selected=${String(qt)}
+                @click=${()=>this._selectTab(K)}
               >
-                <ha-icon icon=${icon}></ha-icon>
-                <span>${t3(tabKey, this.hass)}</span>
+                <ha-icon icon=${Rn}></ha-icon>
+                <span>${u(Y,this.hass)}</span>
               </button>
-            `;
-      })}
+            `})}
         </div>
 
-        ${renderColorPanel({
-        hidden: activeTab !== "color",
-        inert: unavailable,
-        unavailable,
-        hs,
-        thumbLeftPct: wheelCoords.xPct,
-        thumbTopPct: wheelCoords.yPct,
-        thumbRgb: wheelThumbRgb,
-        lang: this.hass,
-        onWheelPointerDown: this._onWheelPointerDown,
-        onWheelPointerMove: this._onWheelPointerMove,
-        onWheelPointerUp: this._onWheelPointerEnd,
-        onWheelPointerCancel: this._onWheelPointerEnd,
-        onWheelKeyDown: this._onWheelKeyDown,
-        onSwatchClick: this._onSwatchClick
-      })}
+        ${yo({hidden:v!=="color",inert:o,unavailable:o,hs:E,thumbLeftPct:C.xPct,thumbTopPct:C.yPct,thumbRgb:$,lang:this.hass,onWheelPointerDown:this._onWheelPointerDown,onWheelPointerMove:this._onWheelPointerMove,onWheelPointerUp:this._onWheelPointerEnd,onWheelPointerCancel:this._onWheelPointerEnd,onWheelKeyDown:this._onWheelKeyDown,onSwatchClick:this._onSwatchClick})}
 
-        ${renderTempPanel({
-        hidden: activeTab !== "temp",
-        inert: unavailable,
-        unavailable,
-        ctMin: caps.ctMin,
-        ctMax: caps.ctMax,
-        kelvin,
-        ctGrad,
-        thumbLeftPct: ctXPct,
-        thumbTopPct: ctYPct,
-        thumbRgb: ctThumbRgb,
-        shownOn,
-        chips: ctChips,
-        lang: this.hass,
-        onDiscPointerDown: this._onDiscPointerDown,
-        onDiscPointerMove: this._onDiscPointerMove,
-        onDiscPointerUp: this._onDiscPointerEnd,
-        onDiscPointerCancel: this._onDiscPointerEnd,
-        onDiscKeyDown: this._onDiscKeyDown,
-        onChipClick: this._onCtChipClick
-      })}
+        ${vo({hidden:v!=="temp",inert:o,unavailable:o,ctMin:t.ctMin,ctMax:t.ctMax,kelvin:z,ctGrad:O,thumbLeftPct:k,thumbTopPct:H,thumbRgb:R,shownOn:a,chips:M,lang:this.hass,onDiscPointerDown:this._onDiscPointerDown,onDiscPointerMove:this._onDiscPointerMove,onDiscPointerUp:this._onDiscPointerEnd,onDiscPointerCancel:this._onDiscPointerEnd,onDiscKeyDown:this._onDiscKeyDown,onChipClick:this._onCtChipClick})}
 
-        ${renderEffectsPanel({
-        hidden: activeTab !== "effects",
-        inert: unavailable,
-        unavailable,
-        effectButtons,
-        chosenBase,
-        activeBase,
-        presets: fxPresets,
-        draft: this._fxDraft,
-        hasColor: Boolean(caps.hasColor),
-        spdStep: fxSpdStep,
-        lang: this.hass,
-        onSelectEffect: this._onSelectEffect,
-        onImgLoad: this._onEffectImgLoad,
-        onImgError: this._onEffectImgError,
-        onSelectPreset: this._onSelectPreset,
-        onSpeedInput: this._onEffectSpeedInput,
-        onSpeedChange: this._onEffectSpeedChange,
-        onStopEffect: this._onStopEffect
-      })}
+        ${xo({hidden:v!=="effects",inert:o,unavailable:o,effectButtons:Fi,chosenBase:W,activeBase:B,presets:Vt,draft:this._fxDraft,hasColor:!!t.hasColor,spdStep:jt,lang:this.hass,onSelectEffect:this._onSelectEffect,onImgLoad:this._onEffectImgLoad,onImgError:this._onEffectImgError,onSelectPreset:this._onSelectPreset,onSpeedInput:this._onEffectSpeedInput,onSpeedChange:this._onEffectSpeedChange,onStopEffect:this._onStopEffect})}
 
-        ${renderScenesPanel({
-        hidden: activeTab !== "scenes",
-        inert: unavailable,
-        unavailable,
-        tiles: this._sceneTiles,
-        lang: this.hass
-      })}
+        ${So({hidden:v!=="scenes",inert:o,unavailable:o,tiles:this._sceneTiles,lang:this.hass})}
       </div>
-    `;
-    }
-  };
-
-  // frontend/src/routines-logic.ts
-  function entityDomain(entityId) {
-    if (typeof entityId !== "string") return "";
-    const dot = entityId.indexOf(".");
-    return dot > 0 ? entityId.slice(0, dot) : "";
-  }
-  var BLUEPRINT_ICONS = {
-    wake_up: "mdi:weather-sunset-up",
-    evening_lights: "mdi:weather-sunset",
-    bedtime: "mdi:weather-night",
-    nightlight: "mdi:weather-night",
-    coming_home: "mdi:home-import-outline",
-    leaving_home: "mdi:home-export-outline",
-    away: "mdi:shield-home-outline"
-  };
-  var WEEKDAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-  var WEEKDAY_KEYS = {
-    mon: "routine_day_mon",
-    tue: "routine_day_tue",
-    wed: "routine_day_wed",
-    thu: "routine_day_thu",
-    fri: "routine_day_fri",
-    sat: "routine_day_sat",
-    sun: "routine_day_sun"
-  };
-  var MONTH_KEYS = [
-    "routine_month_jan",
-    "routine_month_feb",
-    "routine_month_mar",
-    "routine_month_apr",
-    "routine_month_may",
-    "routine_month_jun",
-    "routine_month_jul",
-    "routine_month_aug",
-    "routine_month_sep",
-    "routine_month_oct",
-    "routine_month_nov",
-    "routine_month_dec"
-  ];
-  var _clockFmtCache = /* @__PURE__ */ new Map();
-  function automationIcon(entityId, state, summary = null) {
-    const custom = state?.attributes?.icon;
-    if (typeof custom === "string" && custom.trim()) return custom.trim();
-    if (summary?.kind && BLUEPRINT_ICONS[summary.kind]) return BLUEPRINT_ICONS[summary.kind];
-    const haystack = `${entityId || ""} ${state?.attributes?.friendly_name || ""}`.toLowerCase();
-    if (haystack.includes("wake")) return "mdi:weather-sunset-up";
-    if (haystack.includes("evening") || haystack.includes("sunset")) return "mdi:weather-sunset";
-    if (haystack.includes("night") || haystack.includes("bed")) return "mdi:weather-night";
-    if (haystack.includes("coming") || haystack.includes("arriv")) return "mdi:home-import-outline";
-    if (haystack.includes("leav")) return "mdi:home-export-outline";
-    if (haystack.includes("away")) return "mdi:shield-home-outline";
-    if (haystack.includes("dial")) return "mdi:knob";
-    if (haystack.includes("dimmer") || haystack.includes("switch")) return "mdi:light-switch";
-    return entityDomain(entityId) === "script" ? "mdi:script-text-outline" : "mdi:robot-outline";
-  }
-  function mergeAutomationOrder(current, subset, baseline = []) {
-    const cleaned = [...new Set((Array.isArray(subset) ? subset : []).filter((id) => typeof id === "string" && Boolean(id)))];
-    if (!cleaned.length) return [];
-    const seeded = [
-      .../* @__PURE__ */ new Set([
-        ...Array.isArray(current) ? current : [],
-        ...Array.isArray(baseline) ? baseline : [],
-        ...cleaned
-      ])
-    ];
-    const subsetSet = new Set(cleaned);
-    let idx = 0;
-    return seeded.map((id) => subsetSet.has(id) ? cleaned[idx++] : id);
-  }
-  function formatClockTime(hhmm, hass = null) {
-    const m3 = typeof hhmm === "string" ? hhmm.match(/^(\d{2}):(\d{2})$/) : null;
-    if (!m3) return "";
-    const hour = Number(m3[1]);
-    const minute = Number(m3[2]);
-    if (hour > 23 || minute > 59) return "";
-    const lang = hass?.locale?.language || void 0;
-    const tf = hass?.locale?.time_format || "";
-    const hour12 = tf === "12" ? true : tf === "24" ? false : void 0;
-    const cacheKey = `${lang || ""}|${tf}`;
-    try {
-      let fmt = _clockFmtCache.get(cacheKey);
-      if (!fmt) {
-        const opts = {
-          hour: hour12 === false ? "2-digit" : "numeric",
-          minute: "2-digit",
-          timeZone: "UTC"
-        };
-        if (hour12 !== void 0) opts.hour12 = hour12;
-        fmt = new Intl.DateTimeFormat(lang, opts);
-        _clockFmtCache.set(cacheKey, fmt);
-      }
-      return fmt.format(new Date(Date.UTC(2026, 0, 1, hour, minute, 0)));
-    } catch {
-      return `${m3[1]}:${m3[2]}`;
-    }
-  }
-  function formatSolarOffset(event, offsetSec, lang = "en") {
-    const base = event === "sunrise" ? t3("routine_sunrise", lang) : t3("routine_sunset", lang);
-    const totalMin = Math.round((Number(offsetSec) || 0) / 60);
-    if (!totalMin) return base;
-    const sign = totalMin < 0 ? "−" : "+";
-    const abs = Math.abs(totalMin);
-    const h3 = Math.floor(abs / 60);
-    const m3 = abs % 60;
-    const dur = h3 && m3 ? t3("routine_dur_hm", lang, { h: h3, m: m3 }) : h3 ? t3("routine_dur_h", lang, { h: h3 }) : t3("routine_dur_m", lang, { m: m3 });
-    return `${base} ${sign}${dur}`;
-  }
-  function formatWeekdays(days, lang = "en") {
-    const labelFor = (d3) => t3(WEEKDAY_KEYS[d3], lang);
-    const set = new Set((Array.isArray(days) ? days : []).filter((d3) => Boolean(WEEKDAY_KEYS[d3])));
-    const idxs = WEEKDAY_ORDER.map((d3, i7) => set.has(d3) ? i7 : -1).filter((i7) => i7 >= 0);
-    if (!idxs.length) return t3("routine_no_days", lang);
-    if (idxs.length === 7) return t3("routine_every_day", lang);
-    if (idxs.length === 5 && idxs.every((i7, n5) => i7 === n5)) return t3("routine_weekdays", lang);
-    if (idxs.length === 2 && idxs[0] === 5 && idxs[1] === 6) return t3("routine_weekends", lang);
-    if (idxs.length >= 3) {
-      const missing = [];
-      for (let i7 = 0; i7 < 7; i7++) if (!set.has(WEEKDAY_ORDER[i7])) missing.push(i7);
-      let gapStart = -1;
-      let contiguous = true;
-      for (let k2 = 0; k2 < missing.length; k2++) {
-        if ((missing[(k2 + 1) % missing.length] - missing[k2] + 7) % 7 !== 1) {
-          if (gapStart !== -1) contiguous = false;
-          gapStart = k2;
-        }
-      }
-      if (missing.length === 1 || contiguous) {
-        const lastGap = missing.length === 1 ? missing[0] : missing[gapStart];
-        const start = (lastGap + 1) % 7;
-        const end = (start + idxs.length - 1) % 7;
-        return `${labelFor(WEEKDAY_ORDER[start])}–${labelFor(WEEKDAY_ORDER[end])}`;
-      }
-    }
-    const parts = [];
-    for (let i7 = 0; i7 < idxs.length; ) {
-      let j2 = i7;
-      while (j2 + 1 < idxs.length && idxs[j2 + 1] === idxs[j2] + 1) j2++;
-      if (j2 - i7 >= 2) {
-        parts.push(`${labelFor(WEEKDAY_ORDER[idxs[i7]])}–${labelFor(WEEKDAY_ORDER[idxs[j2]])}`);
-      } else {
-        for (let k2 = i7; k2 <= j2; k2++) parts.push(labelFor(WEEKDAY_ORDER[idxs[k2]]));
-      }
-      i7 = j2 + 1;
-    }
-    return parts.join(", ");
-  }
-  function summaryHelperIds(summary) {
-    if (!summary || typeof summary !== "object") return [];
-    const ids = [];
-    if ("time" in summary && summary.time?.helper) ids.push(summary.time.helper);
-    if ("offset_sec" in summary && typeof summary.offset_sec === "object" && summary.offset_sec?.helper) {
-      ids.push(summary.offset_sec.helper);
-    }
-    if ("stop_time" in summary && summary.stop_time?.helper) ids.push(summary.stop_time.helper);
-    if ("auto_off" in summary && summary.auto_off?.helper) ids.push(summary.auto_off.helper);
-    if ("auto_off_minutes" in summary && summary.auto_off_minutes?.helper) {
-      ids.push(summary.auto_off_minutes.helper);
-    }
-    if ("triggers" in summary && Array.isArray(summary.triggers)) {
-      for (const trig of summary.triggers) {
-        if (trig.kind === "time" && trig.helper) ids.push(trig.helper);
-      }
-    }
-    return [...new Set(ids)];
-  }
-  function extractTimeHHMM(raw) {
-    if (typeof raw !== "string") return "";
-    const match = raw.match(/(?:^|[\sT])(\d{2}:\d{2})(?::\d{2})?/);
-    return match ? match[1] : "";
-  }
-  function extractDateYYYYMMDD(raw) {
-    if (typeof raw !== "string") return "";
-    const match = raw.match(/^(\d{4}-\d{2}-\d{2})/);
-    return match ? match[1] : "";
-  }
-  function todayYYYYMMDD() {
-    const d3 = /* @__PURE__ */ new Date();
-    return `${d3.getFullYear()}-${String(d3.getMonth() + 1).padStart(2, "0")}-${String(d3.getDate()).padStart(2, "0")}`;
-  }
-  function formatLastTriggered(raw, lang = "en") {
-    const dt = new Date(raw || NaN);
-    if (Number.isNaN(dt.getTime())) return t3("routine_never", lang);
-    const diffMs = Date.now() - dt.getTime();
-    if (diffMs >= 0 && diffMs < 6e4) return t3("routine_just_now", lang);
-    if (diffMs >= 0 && diffMs < 36e5) return t3("routine_mins_ago", lang, { n: Math.floor(diffMs / 6e4) });
-    const hh = String(dt.getHours()).padStart(2, "0");
-    const mm = String(dt.getMinutes()).padStart(2, "0");
-    if (diffMs >= 0 && diffMs < 864e5) return `${hh}:${mm}`;
-    return `${t3(MONTH_KEYS[dt.getMonth()], lang)} ${dt.getDate()}`;
-  }
-  function parseNumState(st) {
-    const raw = st?.state;
-    const ok = raw != null && raw !== "" && raw !== "unknown" && raw !== "unavailable" && Number.isFinite(Number(raw));
-    return ok ? Number(raw) : null;
-  }
-  function resolveSummaryTime(spec, states) {
-    if (!spec) return "";
-    if (spec.helper) {
-      const live = extractTimeHHMM(states[spec.helper]?.state);
-      if (live) return live;
-    }
-    return spec.value || "";
-  }
-  function resolveSummaryBool(spec, states) {
-    if (spec?.helper) {
-      const st = states[spec.helper]?.state;
-      if (st === "on") return true;
-      if (st === "off") return false;
-    }
-    return Boolean(spec?.value);
-  }
-  function resolveSummarySunsetOffset(spec, states) {
-    if (spec?.helper) {
-      const num = parseNumState(states[spec.helper]);
-      if (num != null) return -Math.max(0, num) * 60;
-    }
-    return Number(spec?.value) || 0;
-  }
-  function formatRoutineSummary(item, {
-    hass = null,
-    zoneId = null,
-    lang
-  } = {}) {
-    const s4 = item?.summary;
-    if (!s4 || typeof s4 !== "object") return "";
-    const resolvedLang = lang !== void 0 ? lang : hass;
-    const states = hass?.states ?? {};
-    const zid = zoneId == null ? null : String(zoneId);
-    if (s4.kind === "wake_up") {
-      const clock = formatClockTime(resolveSummaryTime(s4.time, states), hass);
-      const days = formatWeekdays(s4.weekdays, resolvedLang);
-      return clock ? `${clock} · ${days}` : days;
-    }
-    if (s4.kind === "bedtime") {
-      const clock = formatClockTime(resolveSummaryTime(s4.time, states), hass);
-      return [clock, formatWeekdays(s4.weekdays, resolvedLang)].filter(Boolean).join(" · ");
-    }
-    if (s4.kind === "nightlight") {
-      const sceneLabel = s4.scene?.label ? zid != null && s4.scene.by_zone?.[zid] || s4.scene.label : t3("routine_nightlight", resolvedLang);
-      const autoOff = resolveSummaryBool(s4.auto_off, states);
-      if (!autoOff) return sceneLabel;
-      const liveMins = s4.auto_off_minutes?.helper ? parseNumState(states[s4.auto_off_minutes.helper]) : null;
-      const mins = Math.max(0, Math.round(liveMins != null ? liveMins : Number(s4.auto_off_minutes?.value) || 0));
-      return mins > 0 ? t3("routine_nightlight_mins", resolvedLang, { label: sceneLabel, mins }) : sceneLabel;
-    }
-    if (s4.kind === "evening_lights") {
-      const solar = formatSolarOffset("sunset", resolveSummarySunsetOffset(s4.offset_sec, states), resolvedLang);
-      return t3("routine_solar_every_day", resolvedLang, { solar });
-    }
-    if (s4.kind === "coming_home") {
-      const sun = formatSolarOffset("sunset", resolveSummarySunsetOffset(s4.offset_sec, states), resolvedLang).toLowerCase();
-      return t3("routine_after_sun", resolvedLang, { sun });
-    }
-    if (s4.kind === "leaving_home") {
-      return s4.target_label ? t3("routine_turn_off_target", resolvedLang, { target: s4.target_label }) : t3("routine_turn_off_lights", resolvedLang);
-    }
-    if (s4.kind === "away") {
-      const start = formatSolarOffset("sunset", s4.offset_sec, resolvedLang);
-      const stop = formatClockTime(resolveSummaryTime(s4.stop_time, states), hass);
-      return stop ? `${start}–${stop}` : start;
-    }
-    if (s4.kind === "schedule") {
-      const parts = (Array.isArray(s4.triggers) ? s4.triggers : []).map(
-        (trig) => trig.kind === "sun" ? formatSolarOffset(trig.event, trig.offset_sec, resolvedLang) : formatClockTime(resolveSummaryTime(trig, states), hass)
-      ).filter(Boolean);
-      if (!parts.length) return "";
-      const dayLabel = Array.isArray(s4.weekdays) ? formatWeekdays(s4.weekdays, resolvedLang) : s4.workday === "on" ? t3("routine_workdays", resolvedLang) : s4.workday === "off" ? t3("routine_days_off", resolvedLang) : t3("routine_every_day", resolvedLang);
-      return `${parts.join(", ")} · ${dayLabel}`;
-    }
-    return "";
-  }
-  function controlWidgetKind(entityId, state) {
-    if (!state) return "missing";
-    const domain = entityDomain(entityId);
-    if (domain === "input_datetime") {
-      const hasDate = Boolean(state.attributes?.has_date);
-      const hasTime = Boolean(state.attributes?.has_time);
-      if (hasDate && hasTime) return "datetime_time";
-      if (hasDate && !hasTime) return "date";
-      return "time";
-    }
-    if (domain === "time") return "time";
-    if (domain === "input_number") {
-      const mode = state.attributes?.mode;
-      if (mode === "box") return "box";
-      if (mode === "slider") return "range";
-      const min = Number(state.attributes?.min ?? 0);
-      const max = Number(state.attributes?.max ?? 100);
-      const step = Number(state.attributes?.step ?? 1);
-      if (Number.isFinite(min) && Number.isFinite(max) && Number.isFinite(step) && step > 0) {
-        return (max - min) / step <= 256 ? "range" : "box";
-      }
-      return "box";
-    }
-    if (domain === "input_select") return "select";
-    if (domain === "input_boolean") return "toggle";
-    return "missing";
-  }
-  function roomAutomationsFor(zoneId) {
-    const zid = String(zoneId);
-    const all = Array.isArray(shared.data?.room_automations) ? shared.data.room_automations : [];
-    const matched = all.filter((a3) => (a3.zone_ids ?? []).map(String).includes(zid));
-    return applyEntityOrder(matched, shared.data?.automation_order, (a3) => a3.entity_id);
-  }
-  var routinePending = /* @__PURE__ */ new Map();
-  function routineOn(entityId, state) {
-    if (!state || isStateUnavailable(state)) return false;
-    const actual = state.state === "on";
-    const pending = routinePending.get(entityId);
-    if (!pending) return actual;
-    if (pending.value !== actual) return pending.value;
-    if (pending.timer !== null) clearTimeout(pending.timer);
-    routinePending.delete(entityId);
-    return actual;
-  }
-  function toggleRoutine(hass, entityId, next = null) {
-    const state = hass?.states?.[entityId];
-    if (!hass || isStateUnavailable(state)) return false;
-    const on = routineOn(entityId, state);
-    const want = typeof next === "boolean" ? next : !on;
-    const entry = { value: want, timer: null };
-    const settle = () => {
-      if (routinePending.get(entityId) !== entry) return;
-      if (entry.timer !== null) clearTimeout(entry.timer);
-      routinePending.delete(entityId);
-      notifySharedCards();
-    };
-    const prevTimer = routinePending.get(entityId)?.timer;
-    if (prevTimer != null) clearTimeout(prevTimer);
-    entry.timer = setTimeout(settle, PENDING_MS);
-    routinePending.set(entityId, entry);
-    notifySharedCards();
-    catchToast(
-      hass.callService("automation", want ? "turn_on" : "turn_off", {}, { entity_id: entityId }),
-      settle
-    );
-    return true;
-  }
-  function runRoutine(hass, entityId) {
-    if (!hass || !entityId) return;
-    catchToast(hass.callService("script", "turn_on", {}, { entity_id: entityId }));
-  }
-  function makeRoutineControl({
-    id,
-    isScript,
-    getHass,
-    title,
-    lang
-  }) {
-    if (isScript) {
-      const resolvedTitle = title !== void 0 ? title : t3("common_run", lang !== void 0 ? lang : getHass());
-      const btn = mk(
-        "button",
-        { type: "button", className: "run-btn", ...resolvedTitle !== void 0 ? { title: resolvedTitle } : {} },
-        haIcon("mdi:play")
-      );
-      btn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (!btn.disabled) runRoutine(getHass(), id);
-      });
-      return btn;
-    }
-    const sw = makeHaSwitch("ha-sw");
-    sw.addEventListener("click", (ev) => ev.stopPropagation());
-    sw.addEventListener("change", () => {
-      const hass = getHass();
-      if (sw.disabled || !toggleRoutine(hass, id, sw.checked)) {
-        sw.checked = routineOn(id, hass?.states?.[id]);
-      }
-    });
-    return sw;
-  }
-
-  // frontend/src/routines.ts
-  var ScenicZhaRoutine = class extends ScenicZhaCard {
-    static styles = [
-      TACTILE_CSS,
-      ICON_BADGE_CSS,
-      RUN_BTN_CSS,
-      HA_SW_CSS,
-      i`
+    `}};function Ue(i){if(typeof i!="string")return"";let e=i.indexOf(".");return e>0?i.slice(0,e):""}var ko={wake_up:"mdi:weather-sunset-up",evening_lights:"mdi:weather-sunset",bedtime:"mdi:weather-night",nightlight:"mdi:weather-night",coming_home:"mdi:home-import-outline",leaving_home:"mdi:home-export-outline",away:"mdi:shield-home-outline"},bt=["mon","tue","wed","thu","fri","sat","sun"],Eo={mon:"routine_day_mon",tue:"routine_day_tue",wed:"routine_day_wed",thu:"routine_day_thu",fri:"routine_day_fri",sat:"routine_day_sat",sun:"routine_day_sun"},za=["routine_month_jan","routine_month_feb","routine_month_mar","routine_month_apr","routine_month_may","routine_month_jun","routine_month_jul","routine_month_aug","routine_month_sep","routine_month_oct","routine_month_nov","routine_month_dec"],Co=new Map;function Ti(i,e,t=null){let n=e?.attributes?.icon;if(typeof n=="string"&&n.trim())return n.trim();if(t?.kind&&ko[t.kind])return ko[t.kind];let s=`${i||""} ${e?.attributes?.friendly_name||""}`.toLowerCase();return s.includes("wake")?"mdi:weather-sunset-up":s.includes("evening")||s.includes("sunset")?"mdi:weather-sunset":s.includes("night")||s.includes("bed")?"mdi:weather-night":s.includes("coming")||s.includes("arriv")?"mdi:home-import-outline":s.includes("leav")?"mdi:home-export-outline":s.includes("away")?"mdi:shield-home-outline":s.includes("dial")?"mdi:knob":s.includes("dimmer")||s.includes("switch")?"mdi:light-switch":Ue(i)==="script"?"mdi:script-text-outline":"mdi:robot-outline"}function Hs(i,e,t=[]){let n=[...new Set((Array.isArray(e)?e:[]).filter(l=>typeof l=="string"&&!!l))];if(!n.length)return[];let s=[...new Set([...Array.isArray(i)?i:[],...Array.isArray(t)?t:[],...n])],r=new Set(n),o=0;return s.map(l=>r.has(l)?n[o++]:l)}function wn(i,e=null){let t=typeof i=="string"?i.match(/^(\d{2}):(\d{2})$/):null;if(!t)return"";let n=Number(t[1]),s=Number(t[2]);if(n>23||s>59)return"";let r=e?.locale?.language||void 0,o=e?.locale?.time_format||"",l=o==="12"?!0:o==="24"?!1:void 0,a=`${r||""}|${o}`;try{let c=Co.get(a);if(!c){let d={hour:l===!1?"2-digit":"numeric",minute:"2-digit",timeZone:"UTC"};l!==void 0&&(d.hour12=l),c=new Intl.DateTimeFormat(r,d),Co.set(a,c)}return c.format(new Date(Date.UTC(2026,0,1,n,s,0)))}catch{return`${t[1]}:${t[2]}`}}function kn(i,e,t="en"){let n=i==="sunrise"?u("routine_sunrise",t):u("routine_sunset",t),s=Math.round((Number(e)||0)/60);if(!s)return n;let r=s<0?"−":"+",o=Math.abs(s),l=Math.floor(o/60),a=o%60,c=l&&a?u("routine_dur_hm",t,{h:l,m:a}):l?u("routine_dur_h",t,{h:l}):u("routine_dur_m",t,{m:a});return`${n} ${r}${c}`}function Ci(i,e="en"){let t=o=>u(Eo[o],e),n=new Set((Array.isArray(i)?i:[]).filter(o=>!!Eo[o])),s=bt.map((o,l)=>n.has(o)?l:-1).filter(o=>o>=0);if(!s.length)return u("routine_no_days",e);if(s.length===7)return u("routine_every_day",e);if(s.length===5&&s.every((o,l)=>o===l))return u("routine_weekdays",e);if(s.length===2&&s[0]===5&&s[1]===6)return u("routine_weekends",e);if(s.length>=3){let o=[];for(let c=0;c<7;c++)n.has(bt[c])||o.push(c);let l=-1,a=!0;for(let c=0;c<o.length;c++)(o[(c+1)%o.length]-o[c]+7)%7!==1&&(l!==-1&&(a=!1),l=c);if(o.length===1||a){let d=((o.length===1?o[0]:o[l])+1)%7,h=(d+s.length-1)%7;return`${t(bt[d])}–${t(bt[h])}`}}let r=[];for(let o=0;o<s.length;){let l=o;for(;l+1<s.length&&s[l+1]===s[l]+1;)l++;if(l-o>=2)r.push(`${t(bt[s[o]])}–${t(bt[s[l]])}`);else for(let a=o;a<=l;a++)r.push(t(bt[s[a]]));o=l+1}return r.join(", ")}function $i(i){if(!i||typeof i!="object")return[];let e=[];if("time"in i&&i.time?.helper&&e.push(i.time.helper),"offset_sec"in i&&typeof i.offset_sec=="object"&&i.offset_sec?.helper&&e.push(i.offset_sec.helper),"stop_time"in i&&i.stop_time?.helper&&e.push(i.stop_time.helper),"auto_off"in i&&i.auto_off?.helper&&e.push(i.auto_off.helper),"auto_off_minutes"in i&&i.auto_off_minutes?.helper&&e.push(i.auto_off_minutes.helper),"triggers"in i&&Array.isArray(i.triggers))for(let t of i.triggers)t.kind==="time"&&t.helper&&e.push(t.helper);return[...new Set(e)]}function Bs(i){if(typeof i!="string")return"";let e=i.match(/(?:^|[\sT])(\d{2}:\d{2})(?::\d{2})?/);return e?e[1]:""}function zs(i){if(typeof i!="string")return"";let e=i.match(/^(\d{4}-\d{2}-\d{2})/);return e?e[1]:""}function $o(){let i=new Date;return`${i.getFullYear()}-${String(i.getMonth()+1).padStart(2,"0")}-${String(i.getDate()).padStart(2,"0")}`}function Ro(i,e="en"){let t=new Date(i||NaN);if(Number.isNaN(t.getTime()))return u("routine_never",e);let n=Date.now()-t.getTime();if(n>=0&&n<6e4)return u("routine_just_now",e);if(n>=0&&n<36e5)return u("routine_mins_ago",e,{n:Math.floor(n/6e4)});let s=String(t.getHours()).padStart(2,"0"),r=String(t.getMinutes()).padStart(2,"0");return n>=0&&n<864e5?`${s}:${r}`:`${u(za[t.getMonth()],e)} ${t.getDate()}`}function Ri(i){let e=i?.state;return e!=null&&e!==""&&e!=="unknown"&&e!=="unavailable"&&Number.isFinite(Number(e))?Number(e):null}function Ei(i,e){if(!i)return"";if(i.helper){let t=Bs(e[i.helper]?.state);if(t)return t}return i.value||""}function Da(i,e){if(i?.helper){let t=e[i.helper]?.state;if(t==="on")return!0;if(t==="off")return!1}return!!i?.value}function To(i,e){if(i?.helper){let t=Ri(e[i.helper]);if(t!=null)return-Math.max(0,t)*60}return Number(i?.value)||0}function Ai(i,{hass:e=null,zoneId:t=null,lang:n}={}){let s=i?.summary;if(!s||typeof s!="object")return"";let r=n!==void 0?n:e,o=e?.states??{},l=t==null?null:String(t);if(s.kind==="wake_up"){let a=wn(Ei(s.time,o),e),c=Ci(s.weekdays,r);return a?`${a} · ${c}`:c}if(s.kind==="bedtime")return[wn(Ei(s.time,o),e),Ci(s.weekdays,r)].filter(Boolean).join(" · ");if(s.kind==="nightlight"){let a=s.scene?.label?l!=null&&s.scene.by_zone?.[l]||s.scene.label:u("routine_nightlight",r);if(!Da(s.auto_off,o))return a;let d=s.auto_off_minutes?.helper?Ri(o[s.auto_off_minutes.helper]):null,h=Math.max(0,Math.round(d??(Number(s.auto_off_minutes?.value)||0)));return h>0?u("routine_nightlight_mins",r,{label:a,mins:h}):a}if(s.kind==="evening_lights"){let a=kn("sunset",To(s.offset_sec,o),r);return u("routine_solar_every_day",r,{solar:a})}if(s.kind==="coming_home"){let a=kn("sunset",To(s.offset_sec,o),r).toLowerCase();return u("routine_after_sun",r,{sun:a})}if(s.kind==="leaving_home")return s.target_label?u("routine_turn_off_target",r,{target:s.target_label}):u("routine_turn_off_lights",r);if(s.kind==="away"){let a=kn("sunset",s.offset_sec,r),c=wn(Ei(s.stop_time,o),e);return c?`${a}–${c}`:a}if(s.kind==="schedule"){let a=(Array.isArray(s.triggers)?s.triggers:[]).map(d=>d.kind==="sun"?kn(d.event,d.offset_sec,r):wn(Ei(d,o),e)).filter(Boolean);if(!a.length)return"";let c=Array.isArray(s.weekdays)?Ci(s.weekdays,r):s.workday==="on"?u("routine_workdays",r):s.workday==="off"?u("routine_days_off",r):u("routine_every_day",r);return`${a.join(", ")} · ${c}`}return""}function Ao(i,e){if(!e)return"missing";let t=Ue(i);if(t==="input_datetime"){let n=!!e.attributes?.has_date,s=!!e.attributes?.has_time;return n&&s?"datetime_time":n&&!s?"date":"time"}if(t==="time")return"time";if(t==="input_number"){let n=e.attributes?.mode;if(n==="box")return"box";if(n==="slider")return"range";let s=Number(e.attributes?.min??0),r=Number(e.attributes?.max??100),o=Number(e.attributes?.step??1);return Number.isFinite(s)&&Number.isFinite(r)&&Number.isFinite(o)&&o>0&&(r-s)/o<=256?"range":"box"}return t==="input_select"?"select":t==="input_boolean"?"toggle":"missing"}function Mi(i){let e=String(i),n=(Array.isArray(S.data?.room_automations)?S.data.room_automations:[]).filter(s=>(s.zone_ids??[]).map(String).includes(e));return Bt(n,S.data?.automation_order,s=>s.entity_id)}var Fe=new Map;function Je(i,e){if(!e||Q(e))return!1;let t=e.state==="on",n=Fe.get(i);return n?n.value!==t?n.value:(n.timer!==null&&clearTimeout(n.timer),Fe.delete(i),t):t}function En(i,e,t=null){let n=i?.states?.[e];if(!i||Q(n))return!1;let s=Je(e,n),r=typeof t=="boolean"?t:!s,o={value:r,timer:null},l=()=>{Fe.get(e)===o&&(o.timer!==null&&clearTimeout(o.timer),Fe.delete(e),pt())},a=Fe.get(e)?.timer;return a!=null&&clearTimeout(a),o.timer=setTimeout(l,5e3),Fe.set(e,o),pt(),te(i.callService("automation",r?"turn_on":"turn_off",{},{entity_id:e}),l),!0}function Ds(i,e){!i||!e||te(i.callService("script","turn_on",{},{entity_id:e}))}function Mo({id:i,isScript:e,getHass:t,title:n,lang:s}){if(e){let o=n!==void 0?n:u("common_run",s!==void 0?s:t()),l=w("button",{type:"button",className:"run-btn",...o!==void 0?{title:o}:{}},F("mdi:play"));return l.addEventListener("click",a=>{a.stopPropagation(),l.disabled||Ds(t(),i)}),l}let r=li("ha-sw");return r.addEventListener("click",o=>o.stopPropagation()),r.addEventListener("change",()=>{let o=t();(r.disabled||!En(o,i,r.checked))&&(r.checked=Je(i,o?.states?.[i]))}),r}var Li=class extends ue{static styles=[ae,be,pi,mi,L`
       :host { display: block; padding: 0 var(--scenic-zha-pad, 16px) 32px; }
       :host([sheet]) { padding: 4px 20px calc(24px + var(--safe-area-inset-bottom, 0px)); }
       [hidden] { display: none !important; }
@@ -8829,776 +1806,40 @@
       input.ctrl-toggle { width: 20px; height: 20px; margin: 0; accent-color: var(--primary-color); cursor: pointer; }
       .ctrl-val, .ctrl-unit { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums; flex: none; }
       .ctrl-missing { font-size: 12px; color: var(--secondary-text-color); font-style: italic; }
-    `
-    ];
-    _nodes;
-    _el;
-    constructor() {
-      super();
-      this._nodes = /* @__PURE__ */ new Map();
-      this._el = null;
-    }
-    get _routineConfig() {
-      return this._config;
-    }
-    _validate(config) {
-      if (!config?.entity_id || typeof config.entity_id !== "string") {
-        throw new Error("entity_id is required");
-      }
-    }
-    getCardSize() {
-      return 3;
-    }
-    _onHass(hass, prev) {
-      if (!prev && hass && this._config && this.isConnected) {
-        watchShared(hass, this);
-      }
-    }
-    connectedCallback() {
-      super.connectedCallback();
-      if (this._hass && this._config) watchShared(this._hass, this);
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      openRoutineSheets.delete(this);
-      unwatchShared(this);
-      for (const node of this._nodes.values()) this._cleanupControlNode(node);
-    }
-    _item() {
-      const id = this._routineConfig?.entity_id;
-      if (!id) return void 0;
-      return (Array.isArray(shared.data?.room_automations) ? shared.data.room_automations : []).find(
-        (a3) => a3.entity_id === id
-      );
-    }
-    // Rows below the name: the helpers found in the automation or script.
-    _rowIds() {
-      return [...new Set(this._item()?.helpers ?? [])];
-    }
-    _watching() {
-      const id = this._routineConfig?.entity_id;
-      return [.../* @__PURE__ */ new Set([...id ? [id] : [], ...this._rowIds(), ...summaryHelperIds(this._item()?.summary)])];
-    }
-    _sharedChanged() {
-      if (this._routineConfig?.sheet && shared.data && !this._item()) {
-        this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
-        return;
-      }
-      this._watchIds = null;
-      this._seen = null;
-      this.requestUpdate();
-    }
-    _onCloseClick = () => {
-      this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
-    };
-    _onPenClick = () => {
-      const id = this._routineConfig?.entity_id;
-      const configId = this._item()?.config_id;
-      if (!id || !configId) return;
-      if (this._routineConfig?.sheet) {
-        this.dispatchEvent(new CustomEvent("scenic-zha-close", { bubbles: true, composed: true }));
-      }
-      openHaEditor(entityDomain(id), configId);
-    };
-    render() {
-      const inSheet = Boolean(this._routineConfig?.sheet);
-      const editHaLabel = t3("routine_edit_ha", this._hass);
-      return b2`
+    `];_nodes;_el;constructor(){super(),this._nodes=new Map,this._el=null}get _routineConfig(){return this._config}_validate(e){if(!e?.entity_id||typeof e.entity_id!="string")throw new Error("entity_id is required")}getCardSize(){return 3}_onHass(e,t){!t&&e&&this._config&&this.isConnected&&_e(e,this)}connectedCallback(){super.connectedCallback(),this._hass&&this._config&&_e(this._hass,this)}disconnectedCallback(){super.disconnectedCallback(),Ze.delete(this),Xe(this);for(let e of this._nodes.values())this._cleanupControlNode(e)}_item(){let e=this._routineConfig?.entity_id;if(e)return(Array.isArray(S.data?.room_automations)?S.data.room_automations:[]).find(t=>t.entity_id===e)}_rowIds(){return[...new Set(this._item()?.helpers??[])]}_watching(){let e=this._routineConfig?.entity_id;return[...new Set([...e?[e]:[],...this._rowIds(),...$i(this._item()?.summary)])]}_sharedChanged(){if(this._routineConfig?.sheet&&S.data&&!this._item()){this.dispatchEvent(new CustomEvent("scenic-zha-close",{bubbles:!0,composed:!0}));return}this._watchIds=null,this._seen=null,this.requestUpdate()}_onCloseClick=()=>{this.dispatchEvent(new CustomEvent("scenic-zha-close",{bubbles:!0,composed:!0}))};_onPenClick=()=>{let e=this._routineConfig?.entity_id,t=this._item()?.config_id;!e||!t||(this._routineConfig?.sheet&&this.dispatchEvent(new CustomEvent("scenic-zha-close",{bubbles:!0,composed:!0})),fn(Ue(e),t))};render(){let e=!!this._routineConfig?.sheet,t=u("routine_edit_ha",this._hass);return y`
       <div class="top">
         <span class="badge auto-ic"><ha-icon></ha-icon></span>
         <div class="name"></div>
         <button
           type="button"
           class="ib pen"
-          title=${editHaLabel}
-          aria-label=${editHaLabel}
+          title=${t}
+          aria-label=${t}
           @click=${this._onPenClick}
         >
           <ha-icon icon="mdi:pencil"></ha-icon>
         </button>
-        ${inSheet ? b2`<button type="button" class="ib close" aria-label=${t3("common_close", this._hass)} @click=${this._onCloseClick}>
+        ${e?y`<button type="button" class="ib close" aria-label=${u("common_close",this._hass)} @click=${this._onCloseClick}>
               <ha-icon icon="mdi:close"></ha-icon>
-            </button>` : A}
+            </button>`:x}
       </div>
       <div class="summary" hidden></div>
       <div class="rows">
-        <div class="row last"><span class="lb">${t3("routine_last_ran", this._hass)}</span><span class="val"></span></div>
+        <div class="row last"><span class="lb">${u("routine_last_ran",this._hass)}</span><span class="val"></span></div>
       </div>
-    `;
-    }
-    firstUpdated() {
-      this._rebuildChrome();
-    }
-    updated(changed) {
-      if (changed.has("_config")) {
-        if (this._hass && this._config && this.isConnected) {
-          watchShared(this._hass, this);
-        }
-        if (this._el) {
-          this._rebuildChrome();
-        }
-      }
-      this._update();
-    }
-    _rebuildChrome() {
-      const cfg = this._routineConfig;
-      if (!cfg) return;
-      const id = cfg.entity_id;
-      const isScript = entityDomain(id) === "script";
-      const inSheet = Boolean(cfg.sheet);
-      this.toggleAttribute("sheet", inSheet);
-      for (const node of this._nodes.values()) this._cleanupControlNode(node);
-      this._nodes.clear();
-      this._el?.ctrl.remove();
-      const root = this.renderRoot;
-      const $2 = (sel) => root.querySelector(sel);
-      const pen = $2(".pen");
-      const badge = $2(".badge");
-      const icon = $2(".badge ha-icon");
-      const name = $2(".name");
-      const summary = $2(".summary");
-      const rows = $2(".rows");
-      const last = $2(".last");
-      if (!pen || !badge || !icon || !name || !rows || !last) return;
-      const ctrl = makeRoutineControl({ id, isScript, getHass: () => this._hass, lang: this._hass });
-      pen.before(ctrl);
-      this._el = { badge, icon, name, summary, ctrl, pen, rows, last };
-    }
-    _update() {
-      const cfg = this._routineConfig;
-      if (!this._el || !cfg) return;
-      const id = cfg.entity_id;
-      const st = this._hass?.states?.[id];
-      const item = this._item();
-      const admin = Boolean(this._hass?.user?.is_admin);
-      const unavailable = !st || st.state === "unavailable";
-      const { badge, icon, name, summary, ctrl, pen, rows, last } = this._el;
-      const label = st?.attributes?.friendly_name || id;
-      const on = routineOn(id, st);
-      icon.setAttribute("icon", automationIcon(id, st, item?.summary));
-      name.textContent = label;
-      const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: cfg.zone_id, lang: this._hass });
-      if (summary) {
-        summary.textContent = summaryText;
-        summary.hidden = !summaryText;
-      }
-      badge.classList.toggle("on", on);
-      ctrl.disabled = unavailable;
-      if (entityDomain(id) === "script") {
-        ctrl.classList.toggle("on", on);
-        ctrl.title = t3("common_run", this._hass);
-        ctrl.setAttribute("aria-label", t3("routine_run_name", this._hass, { name: label }));
-      } else {
-        ctrl.checked = on;
-        ctrl.setAttribute("aria-label", t3("routine_toggle_name", this._hass, { name: label }));
-      }
-      pen.hidden = !(admin && item?.config_id);
-      const lastVal = last.querySelector(".val");
-      if (lastVal) lastVal.textContent = formatLastTriggered(st?.attributes?.last_triggered, this._hass);
-      const rowIds = this._rowIds();
-      for (const [ctrlId, node] of this._nodes) {
-        if (!rowIds.includes(ctrlId)) {
-          this._cleanupControlNode(node);
-          this._nodes.delete(ctrlId);
-        }
-      }
-      for (const ctrlId of rowIds) {
-        let node = this._nodes.get(ctrlId);
-        if (!node) {
-          node = this._createControlRow(ctrlId);
-          this._nodes.set(ctrlId, node);
-        }
-        this._updateControlRow(node, ctrlId);
-      }
-      const want = [
-        ...rowIds.map((ctrlId) => this._nodes.get(ctrlId).row),
-        last
-      ];
-      if (rows.children.length !== want.length || want.some((el, i7) => rows.children[i7] !== el)) {
-        rows.replaceChildren(...want);
-      }
-    }
-    _createControlRow(ctrlId) {
-      const label = mk("span", { className: "lb" });
-      const widget = mk("div", { className: "ctrl-widget" });
-      const row = mk("div", { className: "row" }, label, widget);
-      return {
-        ctrlId,
-        row,
-        label,
-        widget,
-        kind: null,
-        input: null,
-        readout: null,
-        optionsKey: "",
-        dragging: false,
-        dragTimer: null,
-        pendingVal: null,
-        pendingTimer: null
-      };
-    }
-    _isFocused(el) {
-      const root = this.shadowRoot;
-      return Boolean(el && (document.activeElement === el || root?.activeElement === el));
-    }
-    _clearControlPending(node) {
-      if (!node) return;
-      if (node.pendingTimer) {
-        clearTimeout(node.pendingTimer);
-        node.pendingTimer = null;
-      }
-      node.pendingVal = null;
-    }
-    _setControlPending(node, ctrlId, expectedVal) {
-      if (!node) return;
-      this._clearControlPending(node);
-      node.pendingVal = expectedVal;
-      node.pendingTimer = setTimeout(() => {
-        node.pendingTimer = null;
-        node.pendingVal = null;
-        this._syncControlValue(node, ctrlId, { force: true });
-      }, PENDING_MS);
-    }
-    _cleanupControlNode(node) {
-      if (!node) return;
-      if (node.dragTimer) {
-        clearTimeout(node.dragTimer);
-        node.dragTimer = null;
-      }
-      node.dragging = false;
-      this._clearControlPending(node);
-    }
-    _buildControlWidget(node, ctrlId, kind) {
-      this._cleanupControlNode(node);
-      node.kind = kind;
-      node.input = null;
-      node.readout = null;
-      node.optionsKey = "";
-      node.widget.replaceChildren();
-      const domain = entityDomain(ctrlId);
-      const resync = () => this._syncControlValue(node, ctrlId, { force: true });
-      const blurSync = () => this._syncControlValue(node, ctrlId, { ignoreFocus: true });
-      const send = (val, callFn) => {
-        this._setControlPending(node, ctrlId, val);
-        Promise.resolve(callFn()).catch(resync);
-      };
-      if (kind === "missing") {
-        node.widget.appendChild(mk("span", { className: "ctrl-missing", textContent: t3("routine_missing", this._hass) }));
-        return;
-      }
-      if (kind === "time" || kind === "datetime_time") {
-        const input = mk("input", { type: "time", className: "ctrl-time" });
-        input.addEventListener("change", () => {
-          const hass = this._hass;
-          if (!hass) return;
-          const val = String(input.value || "").trim();
-          if (!/^\d{2}:\d{2}/.test(val)) return resync();
-          const hhmm = val.slice(0, 5);
-          const timeStr = `${hhmm}:00`;
-          send(hhmm, () => {
-            if (domain === "time") {
-              return hass.callService("time", "set_value", { time: timeStr }, { entity_id: ctrlId });
-            }
-            if (kind === "datetime_time") {
-              const datePrefix = extractDateYYYYMMDD(hass.states?.[ctrlId]?.state) || todayYYYYMMDD();
-              return hass.callService(
-                "input_datetime",
-                "set_datetime",
-                { datetime: `${datePrefix} ${timeStr}` },
-                { entity_id: ctrlId }
-              );
-            }
-            return hass.callService("input_datetime", "set_datetime", { time: timeStr }, { entity_id: ctrlId });
-          });
-        });
-        input.addEventListener("blur", blurSync);
-        node.input = input;
-        node.widget.appendChild(input);
-        return;
-      }
-      if (kind === "date") {
-        const input = mk("input", { type: "date", className: "ctrl-date" });
-        input.addEventListener("change", () => {
-          const hass = this._hass;
-          if (!hass) return;
-          if (!input.value) return resync();
-          send(
-            input.value,
-            () => hass.callService("input_datetime", "set_datetime", { date: input.value }, { entity_id: ctrlId })
-          );
-        });
-        input.addEventListener("blur", blurSync);
-        node.input = input;
-        node.widget.appendChild(input);
-        return;
-      }
-      if (kind === "toggle") {
-        const input = makeHaSwitch("ctrl-toggle");
-        input.addEventListener("change", () => {
-          const hass = this._hass;
-          if (!hass) return;
-          send(
-            input.checked,
-            () => hass.callService(domain, input.checked ? "turn_on" : "turn_off", {}, { entity_id: ctrlId })
-          );
-        });
-        node.input = input;
-        node.widget.appendChild(input);
-        return;
-      }
-      if (kind === "range") {
-        const input = mk("input", { type: "range", className: "ctrl-range" });
-        const valEl = mk("span", { className: "ctrl-val" });
-        const clearDragTimer = () => {
-          if (node.dragTimer) {
-            clearTimeout(node.dragTimer);
-            node.dragTimer = null;
-          }
-        };
-        const endDragLater = () => {
-          clearDragTimer();
-          node.dragTimer = setTimeout(() => {
-            node.dragTimer = null;
-            node.dragging = false;
-            blurSync();
-          }, 0);
-        };
-        input.addEventListener("pointerdown", () => {
-          clearDragTimer();
-          node.dragging = true;
-        });
-        input.addEventListener("pointerup", endDragLater);
-        input.addEventListener("pointercancel", endDragLater);
-        input.addEventListener("input", () => {
-          const unit = this._hass?.states?.[ctrlId]?.attributes?.unit_of_measurement || "";
-          valEl.textContent = unit ? `${input.value} ${unit}` : String(input.value);
-        });
-        input.addEventListener("change", () => {
-          clearDragTimer();
-          node.dragging = false;
-          const hass = this._hass;
-          if (!hass) return;
-          const num = Number(input.value);
-          if (!Number.isFinite(num)) return resync();
-          send(num, () => hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }));
-        });
-        input.addEventListener("blur", () => {
-          clearDragTimer();
-          node.dragging = false;
-          blurSync();
-        });
-        node.input = input;
-        node.readout = valEl;
-        node.widget.append(input, valEl);
-        return;
-      }
-      if (kind === "box") {
-        const input = mk("input", { type: "number", className: "ctrl-number" });
-        const unitEl = mk("span", { className: "ctrl-unit" });
-        input.addEventListener("change", () => {
-          const hass = this._hass;
-          if (!hass) return;
-          const raw = String(input.value ?? "").trim();
-          if (!raw) return resync();
-          const num = Number(raw);
-          const attrs = hass.states?.[ctrlId]?.attributes || {};
-          const min = attrs.min != null ? Number(attrs.min) : null;
-          const max = attrs.max != null ? Number(attrs.max) : null;
-          if (!Number.isFinite(num) || min != null && Number.isFinite(min) && num < min || max != null && Number.isFinite(max) && num > max) {
-            return resync();
-          }
-          send(num, () => hass.callService(domain, "set_value", { value: num }, { entity_id: ctrlId }));
-        });
-        input.addEventListener("blur", blurSync);
-        node.input = input;
-        node.readout = unitEl;
-        node.widget.append(input, unitEl);
-        return;
-      }
-      if (kind === "select") {
-        const select = mk("select", { className: "ctrl-select" });
-        select.addEventListener("change", () => {
-          const hass = this._hass;
-          if (!hass) return;
-          send(select.value, () => hass.callService(domain, "select_option", { option: select.value }, { entity_id: ctrlId }));
-        });
-        select.addEventListener("blur", blurSync);
-        node.input = select;
-        node.widget.appendChild(select);
-      }
-    }
-    _syncControlValue(node, ctrlId, { force = false, ignoreFocus = false } = {}) {
-      const st = this._hass?.states?.[ctrlId] || null;
-      const kind = node?.kind;
-      if (!st || !node?.input || !kind || kind === "missing") return;
-      const unavailable = st.state === "unavailable";
-      const attrs = st.attributes || {};
-      if (force || unavailable || st.state === "unknown") {
-        this._clearControlPending(node);
-      }
-      if (kind === "time" || kind === "datetime_time" || kind === "date") {
-        const inputEl = node.input;
-        const realVal = kind === "date" ? extractDateYYYYMMDD(st.state) : extractTimeHHMM(st.state);
-        if (!force && node.pendingVal !== null) {
-          if (realVal === node.pendingVal) this._clearControlPending(node);
-          else return;
-        }
-        if (force || ignoreFocus || !this._isFocused(inputEl)) {
-          inputEl.value = realVal;
-        }
-      } else if (kind === "range" || kind === "box") {
-        const inputEl = node.input;
-        const unit = typeof attrs.unit_of_measurement === "string" ? attrs.unit_of_measurement : "";
-        const num = parseNumState(st);
-        const validNum = num !== null;
-        if (kind === "range") {
-          if (!force && node.pendingVal !== null) {
-            if (validNum && num === node.pendingVal) {
-              this._clearControlPending(node);
-            } else {
-              if (node.readout) {
-                const shown = node.dragging ? String(inputEl.value) : String(node.pendingVal);
-                node.readout.textContent = unit ? `${shown} ${unit}` : shown;
-              }
-              return;
-            }
-          }
-          if (force || !node.dragging) {
-            inputEl.value = validNum ? String(num) : "";
-            if (node.readout) {
-              node.readout.textContent = validNum ? unit ? `${num} ${unit}` : String(num) : "—";
-            }
-          } else if (node.readout) {
-            node.readout.textContent = unit ? `${inputEl.value} ${unit}` : String(inputEl.value);
-          }
-        } else {
-          if (node.readout) {
-            node.readout.textContent = unit;
-            node.readout.hidden = !unit;
-          }
-          if (!force && node.pendingVal !== null) {
-            if (num === node.pendingVal) this._clearControlPending(node);
-            else return;
-          }
-          if (force || ignoreFocus || !this._isFocused(inputEl)) {
-            inputEl.value = validNum ? String(num) : "";
-          }
-        }
-      } else if (kind === "toggle") {
-        const toggleEl = node.input;
-        const realVal = st.state === "on";
-        if (!force && node.pendingVal !== null) {
-          if (realVal === node.pendingVal) this._clearControlPending(node);
-          else return;
-        }
-        toggleEl.checked = realVal;
-      } else if (kind === "select") {
-        const selectEl = node.input;
-        const realVal = typeof st.state === "string" ? st.state : null;
-        if (!force && node.pendingVal !== null) {
-          if (realVal === node.pendingVal) this._clearControlPending(node);
-          else return;
-        }
-        if (realVal !== null && (force || ignoreFocus || !this._isFocused(selectEl))) {
-          selectEl.value = realVal;
-        }
-      }
-    }
-    _updateControlRow(node, ctrlId) {
-      const st = this._hass?.states?.[ctrlId] || null;
-      const missing = !st;
-      const unavailable = !missing && st.state === "unavailable";
-      const label = st?.attributes?.friendly_name || ctrlId;
-      node.label.textContent = label;
-      node.label.title = label;
-      node.row.classList.toggle("missing", missing);
-      node.row.classList.toggle("unavailable", unavailable);
-      const kind = controlWidgetKind(ctrlId, st);
-      if (node.kind !== kind) this._buildControlWidget(node, ctrlId, kind);
-      if (kind === "missing") {
-        const missingEl = node.widget.querySelector(".ctrl-missing");
-        if (missingEl) missingEl.textContent = t3("routine_missing", this._hass);
-      }
-      if (!st || kind === "missing" || !node.input) return;
-      node.input.disabled = unavailable;
-      node.input.setAttribute("aria-label", label);
-      const attrs = st.attributes || {};
-      if (kind === "range" || kind === "box") {
-        const inputEl = node.input;
-        const min = attrs.min != null ? attrs.min : 0;
-        const max = attrs.max != null ? attrs.max : 100;
-        const step = attrs.step != null ? attrs.step : 1;
-        inputEl.min = String(min);
-        inputEl.max = String(max);
-        inputEl.step = String(step);
-      } else if (kind === "select") {
-        const selectEl = node.input;
-        const options = Array.isArray(attrs.options) ? attrs.options.map((o6) => String(o6)) : [];
-        const optionsKey = JSON.stringify(options);
-        if (node.optionsKey !== optionsKey) {
-          node.optionsKey = optionsKey;
-          selectEl.replaceChildren(...options.map((opt) => mk("option", { value: opt, textContent: opt })));
-        }
-      }
-      this._syncControlValue(node, ctrlId);
-    }
-  };
-
-  // frontend/src/scene-strip.ts
-  var SceneStrip = class {
-    holder;
-    zoneId;
-    roomName;
-    selectEntityId;
-    roomLight;
-    memberEntities;
-    dynamicSwitch;
-    admin;
-    tiles;
-    editing;
-    grid;
-    sorter;
-    _last;
-    _width;
-    _memo;
-    _restored;
-    constructor(holder, {
-      zoneId,
-      roomName = "",
-      selectEntityId = null,
-      roomLight = null,
-      memberEntities = null,
-      dynamicSwitch = null,
-      admin = false
-    }) {
-      this.holder = holder;
-      this.zoneId = String(zoneId);
-      this.roomName = roomName;
-      this.selectEntityId = selectEntityId;
-      this.roomLight = roomLight;
-      this.memberEntities = memberEntities;
-      this.dynamicSwitch = dynamicSwitch;
-      this.admin = admin;
-      this.tiles = [];
-      this.editing = false;
-      this._last = null;
-      this._width = void 0;
-      this._memo = null;
-      this._restored = false;
-      this.grid = mk("div", { className: "strip" });
-      freeScroll(this.grid, { skip: () => this.editing });
-      this.grid.addEventListener("scroll", () => {
-        this._memo?.map.set(this._memo.key, this.grid.scrollLeft);
-      });
-      this.sorter = sortable(
-        this.grid,
-        () => [...this.grid.children],
-        () => this.editing,
-        (order) => {
-          if (this.holder._hass) setScenes(this.holder._hass, this.zoneId, { order });
-        },
-        {
-          autoScroll: true,
-          onDrop: () => {
-            if (this._last) this.sync(...this._last);
-          }
-        }
-      );
-    }
-    // Manage: each tile gets its edit/remove controls and drag grip.
-    setEditing(on) {
-      this.editing = on;
-      this.grid.toggleAttribute("managing", on);
-      this.sorter.sync();
-      if (this._last) this.sync(...this._last);
-    }
-    destroy() {
-      this.sorter.destroy();
-    }
-    _controls(scene) {
-      const control = (cls, icon, label, fn) => {
-        const el = mk("button", { type: "button", className: `eb ${cls}`, title: label }, haIcon(`mdi:${icon}`));
-        el.setAttribute("aria-label", label);
-        onActivate(el, fn);
-        return el;
-      };
-      const saved = scene.kind === "saved";
-      return [
-        control("pen", "pencil-outline", `Change ${scene.name || scene.key}`, () => {
-          const hass = this.holder._hass;
-          if (!hass) return;
-          void openSceneEditor(hass, { zone_id: this.zoneId, name: this.roomName }, {
-            scene,
-            onSheet: (sheet) => this.holder._trackSheet?.(sheet),
-            isAlive: () => Boolean(this.holder.isConnected)
-          });
-        }),
-        control("rm", "close", `${saved ? "Delete" : "Remove"} ${scene.name}`, async () => {
-          const hass = this.holder._hass;
-          if (!hass) return;
-          const ask = saved ? `Delete ${scene.name}?` : `Remove ${scene.name} from ${this.roomName}?`;
-          if (!await confirmAction(ask, saved ? "Delete" : "Remove")) return;
-          catchToast(
-            hass.callWS(
-              saved ? { type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zoneId, scene_key: scene.key } : {
-                type: `${DOMAIN}/set_zone_scenes`,
-                zone_id: this.zoneId,
-                scenes: roomSceneKeys(this.zoneId).filter((key) => key !== scene.key)
-              }
-            )
-          );
-        }),
-        makeGripHandle()
-      ];
-    }
-    // How many tiles show.
-    get count() {
-      return this.grid.children.length;
-    }
-    sync(zoneScenes, layout) {
-      if (!Array.isArray(zoneScenes)) return;
-      this._last = [zoneScenes, layout];
-      if (this.sorter.isDragging()) return;
-      const incoming = new Set(zoneScenes.map((s4) => s4.key));
-      for (const tile of this.tiles.filter((t6) => !incoming.has(t6.id))) this.holder._forget(tile.card);
-      const known = new Map(this.tiles.map((t6) => [t6.id, t6]));
-      this.tiles = zoneScenes.map((scene) => {
-        const config = {
-          type: "custom:scenic-zha-scene-tile",
-          zone_id: this.zoneId,
-          scene,
-          select_entity_id: this.selectEntityId,
-          room_light: this.roomLight,
-          ...Array.isArray(this.memberEntities) && this.memberEntities.length ? { member_entities: this.memberEntities } : {},
-          dynamic_switch: this.dynamicSwitch,
-          target: { kind: "room" }
-        };
-        const tile = known.get(scene.key);
-        const sceneJson = JSON.stringify(scene);
-        if (!tile) {
-          const card = this.holder._card(config);
-          card.dataset.id = scene.key;
-          return { id: scene.key, sceneJson, card, controls: null };
-        }
-        if (sceneJson !== tile.sceneJson) {
-          tile.sceneJson = sceneJson;
-          tile.card.setConfig(config);
-          tile.controls = null;
-        }
-        return tile;
-      });
-      const { order } = sceneOrder(
-        this.tiles.map((t6) => t6.id),
-        layout
-      );
-      const cards = new Map(this.tiles.map((t6) => [t6.id, t6.card]));
-      for (const tile of this.tiles) {
-        const { card } = tile;
-        const wasEditing = card.hasAttribute("editing");
-        card.toggleAttribute("editing", this.editing);
-        if (wasEditing !== this.editing) card.refreshShared?.();
-        if (this.editing) {
-          if (!tile.controls) tile.controls = this._controls(card.scene);
-          const ctrls = tile.controls;
-          if (card.children.length !== ctrls.length || ctrls.some((el, i7) => card.children[i7] !== el)) {
-            card.replaceChildren(...ctrls);
-          }
-        } else if (card.children.length) {
-          card.replaceChildren();
-        }
-      }
-      const shown = order.map((id) => cards.get(id)).filter((el) => Boolean(el));
-      if (shown.length !== this.count || shown.some((el, i7) => el !== this.grid.children[i7])) {
-        this.grid.replaceChildren(...shown);
-      }
-      this.size();
-    }
-    // Tile size from the width the strip shows; rows capped at 2 (Hue-style).
-    size(width = this._width) {
-      if (!(width !== void 0 && width > 0)) return;
-      this._width = width;
-      const n5 = this.count;
-      const rows = stripRows(n5);
-      const { cw, rh } = stripSizes(width);
-      this.grid.style.setProperty("--rows", String(rows));
-      this.grid.style.setProperty("--cw", `${cw}px`);
-      this.grid.style.setProperty("--rh", `${rh}px`);
-      this.grid.classList.toggle("scrolls", Math.ceil(n5 / rows) > 3);
-      if (this._memo && !this._restored) this._restore();
-      this.grid._syncScrollNav?.();
-    }
-    // The first time a strip shows, the running scene is scrolled into view;
-    // after that it keeps its place (in `map`, under `key`).
-    restoreScroll(map, key) {
-      this._memo = { map, key };
-      this._restored = false;
-      if (this._width) this._restore();
-    }
-    _restore() {
-      const { grid } = this;
-      if (!grid.isConnected || !this._memo) return;
-      const { map, key } = this._memo;
-      this._restored = true;
-      if (map.has(key)) {
-        grid.scrollLeft = map.get(key) ?? 0;
-        return;
-      }
-      const run = [...grid.children].find((card) => card._marked?.());
-      const first = grid.firstElementChild;
-      if (run && first && run.offsetLeft + run.offsetWidth > grid.clientWidth) {
-        grid.scrollLeft = run.offsetLeft - first.offsetLeft;
-      }
-      map.set(key, grid.scrollLeft);
-      grid._syncScrollNav?.();
-    }
-  };
-
-  // frontend/src/room.ts
-  function watchRoomEntities(host, hass, getIds, ready) {
-    const areas = hass?.areas ?? null;
-    if (!hass || !ready) {
-      host._roomsAreasRef = areas;
-      return;
-    }
-    const areasChanged = areas !== host._roomsAreasRef;
-    host._roomsAreasRef = areas;
-    const ids = host._roomsWatchIds = host._roomsWatchIds || getIds();
-    host._roomsStateTracker = host._roomsStateTracker || { _seen: null };
-    if (areasChanged || statesChanged(host._roomsStateTracker, hass, ids)) checkRooms(hass);
-  }
-  function makeEditRow({
-    id,
-    icon,
-    name,
-    badgeClass = "badge",
-    handleTitle,
-    lang = "en",
-    withHandle = true,
-    focusable = true
-  }) {
-    const ic = haIcon(icon);
-    ic.classList.add("room-ic");
-    const row = mk(
-      "div",
-      { className: "tl edit" },
-      mk("span", { className: badgeClass }, ic),
-      mk("span", { className: "name", textContent: name })
-    );
-    row.dataset.id = String(id);
-    if (focusable) row.tabIndex = 0;
-    if (withHandle) row.append(makeGripHandle(handleTitle ?? t3("room_drag_to_reorder", lang), lang));
-    return row;
-  }
-  var ScenicZhaRoom = class extends ScenicZhaCard {
-    static styles = [
-      TACTILE_CSS,
-      ICON_BADGE_CSS,
-      RUN_BTN_CSS,
-      HA_SW_CSS,
-      FOCUS_CSS,
-      STRIP_CSS,
-      TILE_CSS,
-      i`
+    `}firstUpdated(){this._rebuildChrome()}updated(e){e.has("_config")&&(this._hass&&this._config&&this.isConnected&&_e(this._hass,this),this._el&&this._rebuildChrome()),this._update()}_rebuildChrome(){let e=this._routineConfig;if(!e)return;let t=e.entity_id,n=Ue(t)==="script",s=!!e.sheet;this.toggleAttribute("sheet",s);for(let _ of this._nodes.values())this._cleanupControlNode(_);this._nodes.clear(),this._el?.ctrl.remove();let r=this.renderRoot,o=_=>r.querySelector(_),l=o(".pen"),a=o(".badge"),c=o(".badge ha-icon"),d=o(".name"),h=o(".summary"),p=o(".rows"),m=o(".last");if(!l||!a||!c||!d||!p||!m)return;let f=Mo({id:t,isScript:n,getHass:()=>this._hass,lang:this._hass});l.before(f),this._el={badge:a,icon:c,name:d,summary:h,ctrl:f,pen:l,rows:p,last:m}}_update(){let e=this._routineConfig;if(!this._el||!e)return;let t=e.entity_id,n=this._hass?.states?.[t],s=this._item(),r=!!this._hass?.user?.is_admin,o=!n||n.state==="unavailable",{badge:l,icon:a,name:c,summary:d,ctrl:h,pen:p,rows:m,last:f}=this._el,_=n?.attributes?.friendly_name||t,b=Je(t,n);a.setAttribute("icon",Ti(t,n,s?.summary)),c.textContent=_;let g=Ai(s,{hass:this._hass,zoneId:e.zone_id,lang:this._hass});d&&(d.textContent=g,d.hidden=!g),l.classList.toggle("on",b),h.disabled=o,Ue(t)==="script"?(h.classList.toggle("on",b),h.title=u("common_run",this._hass),h.setAttribute("aria-label",u("routine_run_name",this._hass,{name:_}))):(h.checked=b,h.setAttribute("aria-label",u("routine_toggle_name",this._hass,{name:_}))),p.hidden=!(r&&s?.config_id);let v=f.querySelector(".val");v&&(v.textContent=Ro(n?.attributes?.last_triggered,this._hass));let E=this._rowIds();for(let[$,A]of this._nodes)E.includes($)||(this._cleanupControlNode(A),this._nodes.delete($));for(let $ of E){let A=this._nodes.get($);A||(A=this._createControlRow($),this._nodes.set($,A)),this._updateControlRow(A,$)}let C=[...E.map($=>this._nodes.get($).row),f];(m.children.length!==C.length||C.some(($,A)=>m.children[A]!==$))&&m.replaceChildren(...C)}_createControlRow(e){let t=w("span",{className:"lb"}),n=w("div",{className:"ctrl-widget"}),s=w("div",{className:"row"},t,n);return{ctrlId:e,row:s,label:t,widget:n,kind:null,input:null,readout:null,optionsKey:"",dragging:!1,dragTimer:null,pendingVal:null,pendingTimer:null}}_isFocused(e){let t=this.shadowRoot;return!!(e&&(document.activeElement===e||t?.activeElement===e))}_clearControlPending(e){e&&(e.pendingTimer&&(clearTimeout(e.pendingTimer),e.pendingTimer=null),e.pendingVal=null)}_setControlPending(e,t,n){e&&(this._clearControlPending(e),e.pendingVal=n,e.pendingTimer=setTimeout(()=>{e.pendingTimer=null,e.pendingVal=null,this._syncControlValue(e,t,{force:!0})},5e3))}_cleanupControlNode(e){e&&(e.dragTimer&&(clearTimeout(e.dragTimer),e.dragTimer=null),e.dragging=!1,this._clearControlPending(e))}_buildControlWidget(e,t,n){this._cleanupControlNode(e),e.kind=n,e.input=null,e.readout=null,e.optionsKey="",e.widget.replaceChildren();let s=Ue(t),r=()=>this._syncControlValue(e,t,{force:!0}),o=()=>this._syncControlValue(e,t,{ignoreFocus:!0}),l=(a,c)=>{this._setControlPending(e,t,a),Promise.resolve(c()).catch(r)};if(n==="missing"){e.widget.appendChild(w("span",{className:"ctrl-missing",textContent:u("routine_missing",this._hass)}));return}if(n==="time"||n==="datetime_time"){let a=w("input",{type:"time",className:"ctrl-time"});a.addEventListener("change",()=>{let c=this._hass;if(!c)return;let d=String(a.value||"").trim();if(!/^\d{2}:\d{2}/.test(d))return r();let h=d.slice(0,5),p=`${h}:00`;l(h,()=>{if(s==="time")return c.callService("time","set_value",{time:p},{entity_id:t});if(n==="datetime_time"){let m=zs(c.states?.[t]?.state)||$o();return c.callService("input_datetime","set_datetime",{datetime:`${m} ${p}`},{entity_id:t})}return c.callService("input_datetime","set_datetime",{time:p},{entity_id:t})})}),a.addEventListener("blur",o),e.input=a,e.widget.appendChild(a);return}if(n==="date"){let a=w("input",{type:"date",className:"ctrl-date"});a.addEventListener("change",()=>{let c=this._hass;if(c){if(!a.value)return r();l(a.value,()=>c.callService("input_datetime","set_datetime",{date:a.value},{entity_id:t}))}}),a.addEventListener("blur",o),e.input=a,e.widget.appendChild(a);return}if(n==="toggle"){let a=li("ctrl-toggle");a.addEventListener("change",()=>{let c=this._hass;c&&l(a.checked,()=>c.callService(s,a.checked?"turn_on":"turn_off",{},{entity_id:t}))}),e.input=a,e.widget.appendChild(a);return}if(n==="range"){let a=w("input",{type:"range",className:"ctrl-range"}),c=w("span",{className:"ctrl-val"}),d=()=>{e.dragTimer&&(clearTimeout(e.dragTimer),e.dragTimer=null)},h=()=>{d(),e.dragTimer=setTimeout(()=>{e.dragTimer=null,e.dragging=!1,o()},0)};a.addEventListener("pointerdown",()=>{d(),e.dragging=!0}),a.addEventListener("pointerup",h),a.addEventListener("pointercancel",h),a.addEventListener("input",()=>{let p=this._hass?.states?.[t]?.attributes?.unit_of_measurement||"";c.textContent=p?`${a.value} ${p}`:String(a.value)}),a.addEventListener("change",()=>{d(),e.dragging=!1;let p=this._hass;if(!p)return;let m=Number(a.value);if(!Number.isFinite(m))return r();l(m,()=>p.callService(s,"set_value",{value:m},{entity_id:t}))}),a.addEventListener("blur",()=>{d(),e.dragging=!1,o()}),e.input=a,e.readout=c,e.widget.append(a,c);return}if(n==="box"){let a=w("input",{type:"number",className:"ctrl-number"}),c=w("span",{className:"ctrl-unit"});a.addEventListener("change",()=>{let d=this._hass;if(!d)return;let h=String(a.value??"").trim();if(!h)return r();let p=Number(h),m=d.states?.[t]?.attributes||{},f=m.min!=null?Number(m.min):null,_=m.max!=null?Number(m.max):null;if(!Number.isFinite(p)||f!=null&&Number.isFinite(f)&&p<f||_!=null&&Number.isFinite(_)&&p>_)return r();l(p,()=>d.callService(s,"set_value",{value:p},{entity_id:t}))}),a.addEventListener("blur",o),e.input=a,e.readout=c,e.widget.append(a,c);return}if(n==="select"){let a=w("select",{className:"ctrl-select"});a.addEventListener("change",()=>{let c=this._hass;c&&l(a.value,()=>c.callService(s,"select_option",{option:a.value},{entity_id:t}))}),a.addEventListener("blur",o),e.input=a,e.widget.appendChild(a)}}_syncControlValue(e,t,{force:n=!1,ignoreFocus:s=!1}={}){let r=this._hass?.states?.[t]||null,o=e?.kind;if(!r||!e?.input||!o||o==="missing")return;let l=r.state==="unavailable",a=r.attributes||{};if((n||l||r.state==="unknown")&&this._clearControlPending(e),o==="time"||o==="datetime_time"||o==="date"){let c=e.input,d=o==="date"?zs(r.state):Bs(r.state);if(!n&&e.pendingVal!==null)if(d===e.pendingVal)this._clearControlPending(e);else return;(n||s||!this._isFocused(c))&&(c.value=d)}else if(o==="range"||o==="box"){let c=e.input,d=typeof a.unit_of_measurement=="string"?a.unit_of_measurement:"",h=Ri(r),p=h!==null;if(o==="range"){if(!n&&e.pendingVal!==null)if(p&&h===e.pendingVal)this._clearControlPending(e);else{if(e.readout){let m=e.dragging?String(c.value):String(e.pendingVal);e.readout.textContent=d?`${m} ${d}`:m}return}n||!e.dragging?(c.value=p?String(h):"",e.readout&&(e.readout.textContent=p?d?`${h} ${d}`:String(h):"—")):e.readout&&(e.readout.textContent=d?`${c.value} ${d}`:String(c.value))}else{if(e.readout&&(e.readout.textContent=d,e.readout.hidden=!d),!n&&e.pendingVal!==null)if(h===e.pendingVal)this._clearControlPending(e);else return;(n||s||!this._isFocused(c))&&(c.value=p?String(h):"")}}else if(o==="toggle"){let c=e.input,d=r.state==="on";if(!n&&e.pendingVal!==null)if(d===e.pendingVal)this._clearControlPending(e);else return;c.checked=d}else if(o==="select"){let c=e.input,d=typeof r.state=="string"?r.state:null;if(!n&&e.pendingVal!==null)if(d===e.pendingVal)this._clearControlPending(e);else return;d!==null&&(n||s||!this._isFocused(c))&&(c.value=d)}}_updateControlRow(e,t){let n=this._hass?.states?.[t]||null,s=!n,r=!s&&n.state==="unavailable",o=n?.attributes?.friendly_name||t;e.label.textContent=o,e.label.title=o,e.row.classList.toggle("missing",s),e.row.classList.toggle("unavailable",r);let l=Ao(t,n);if(e.kind!==l&&this._buildControlWidget(e,t,l),l==="missing"){let c=e.widget.querySelector(".ctrl-missing");c&&(c.textContent=u("routine_missing",this._hass))}if(!n||l==="missing"||!e.input)return;e.input.disabled=r,e.input.setAttribute("aria-label",o);let a=n.attributes||{};if(l==="range"||l==="box"){let c=e.input,d=a.min!=null?a.min:0,h=a.max!=null?a.max:100,p=a.step!=null?a.step:1;c.min=String(d),c.max=String(h),c.step=String(p)}else if(l==="select"){let c=e.input,d=Array.isArray(a.options)?a.options.map(p=>String(p)):[],h=JSON.stringify(d);e.optionsKey!==h&&(e.optionsKey=h,c.replaceChildren(...d.map(p=>w("option",{value:p,textContent:p}))))}this._syncControlValue(e,t)}};var Pi=class{holder;zoneId;roomName;selectEntityId;roomLight;memberEntities;dynamicSwitch;admin;tiles;editing;grid;sorter;_last;_width;_memo;_restored;constructor(e,{zoneId:t,roomName:n="",selectEntityId:s=null,roomLight:r=null,memberEntities:o=null,dynamicSwitch:l=null,admin:a=!1}){this.holder=e,this.zoneId=String(t),this.roomName=n,this.selectEntityId=s,this.roomLight=r,this.memberEntities=o,this.dynamicSwitch=l,this.admin=a,this.tiles=[],this.editing=!1,this._last=null,this._width=void 0,this._memo=null,this._restored=!1,this.grid=w("div",{className:"strip"}),xe(this.grid,{skip:()=>this.editing}),this.grid.addEventListener("scroll",()=>{this._memo?.map.set(this._memo.key,this.grid.scrollLeft)}),this.sorter=ft(this.grid,()=>[...this.grid.children],()=>this.editing,c=>{this.holder._hass&&jr(this.holder._hass,this.zoneId,{order:c})},{autoScroll:!0,onDrop:()=>{this._last&&this.sync(...this._last)}})}setEditing(e){this.editing=e,this.grid.toggleAttribute("managing",e),this.sorter.sync(),this._last&&this.sync(...this._last)}destroy(){this.sorter.destroy()}_controls(e){let t=(s,r,o,l)=>{let a=w("button",{type:"button",className:`eb ${s}`,title:o},F(`mdi:${r}`));return a.setAttribute("aria-label",o),Gr(a,l),a},n=e.kind==="saved";return[t("pen","pencil-outline",`Change ${e.name||e.key}`,()=>{let s=this.holder._hass;s&&bn(s,{zone_id:this.zoneId,name:this.roomName},{scene:e,onSheet:r=>this.holder._trackSheet?.(r),isAlive:()=>!!this.holder.isConnected})}),t("rm","close",`${n?"Delete":"Remove"} ${e.name}`,async()=>{let s=this.holder._hass;if(!s)return;let r=n?`Delete ${e.name}?`:`Remove ${e.name} from ${this.roomName}?`;await gt(r,n?"Delete":"Remove")&&te(s.callWS(n?{type:`${P}/delete_captured_scene`,zone_id:this.zoneId,scene_key:e.key}:{type:`${P}/set_zone_scenes`,zone_id:this.zoneId,scenes:oi(this.zoneId).filter(o=>o!==e.key)}))}),Zr()]}get count(){return this.grid.children.length}sync(e,t){if(!Array.isArray(e)||(this._last=[e,t],this.sorter.isDragging()))return;let n=new Set(e.map(a=>a.key));for(let a of this.tiles.filter(c=>!n.has(c.id)))this.holder._forget(a.card);let s=new Map(this.tiles.map(a=>[a.id,a]));this.tiles=e.map(a=>{let c={type:"custom:scenic-zha-scene-tile",zone_id:this.zoneId,scene:a,select_entity_id:this.selectEntityId,room_light:this.roomLight,...Array.isArray(this.memberEntities)&&this.memberEntities.length?{member_entities:this.memberEntities}:{},dynamic_switch:this.dynamicSwitch,target:{kind:"room"}},d=s.get(a.key),h=JSON.stringify(a);if(!d){let p=this.holder._card(c);return p.dataset.id=a.key,{id:a.key,sceneJson:h,card:p,controls:null}}return h!==d.sceneJson&&(d.sceneJson=h,d.card.setConfig(c),d.controls=null),d});let{order:r}=Wn(this.tiles.map(a=>a.id),t),o=new Map(this.tiles.map(a=>[a.id,a.card]));for(let a of this.tiles){let{card:c}=a,d=c.hasAttribute("editing");if(c.toggleAttribute("editing",this.editing),d!==this.editing&&c.refreshShared?.(),this.editing){a.controls||(a.controls=this._controls(c.scene));let h=a.controls;(c.children.length!==h.length||h.some((p,m)=>c.children[m]!==p))&&c.replaceChildren(...h)}else c.children.length&&c.replaceChildren()}let l=r.map(a=>o.get(a)).filter(a=>!!a);(l.length!==this.count||l.some((a,c)=>a!==this.grid.children[c]))&&this.grid.replaceChildren(...l),this.size()}size(e=this._width){if(!(e!==void 0&&e>0))return;this._width=e;let t=this.count,n=fr(t),{cw:s,rh:r}=Vn(e);this.grid.style.setProperty("--rows",String(n)),this.grid.style.setProperty("--cw",`${s}px`),this.grid.style.setProperty("--rh",`${r}px`),this.grid.classList.toggle("scrolls",Math.ceil(t/n)>3),this._memo&&!this._restored&&this._restore(),this.grid._syncScrollNav?.()}restoreScroll(e,t){this._memo={map:e,key:t},this._restored=!1,this._width&&this._restore()}_restore(){let{grid:e}=this;if(!e.isConnected||!this._memo)return;let{map:t,key:n}=this._memo;if(this._restored=!0,t.has(n)){e.scrollLeft=t.get(n)??0;return}let s=[...e.children].find(o=>o._marked?.()),r=e.firstElementChild;s&&r&&s.offsetLeft+s.offsetWidth>e.clientWidth&&(e.scrollLeft=s.offsetLeft-r.offsetLeft),t.set(n,e.scrollLeft),e._syncScrollNav?.()}};function Is(i,e,t,n){let s=e?.areas??null;if(!e||!n){i._roomsAreasRef=s;return}let r=s!==i._roomsAreasRef;i._roomsAreasRef=s;let o=i._roomsWatchIds=i._roomsWatchIds||t();i._roomsStateTracker=i._roomsStateTracker||{_seen:null},(r||mn(i._roomsStateTracker,e,o))&&_s(e)}function Ns(i,e="en"){return y`<span
+    class="handle"
+    title=${i??u("ui_hold_drag_move",e)}
+    aria-hidden="true"
+  ><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg></span>`}function Os({id:i,icon:e,name:t,badgeClass:n="badge",handleTitle:s,lang:r="en",withHandle:o=!0,focusable:l=!0}){return y`<div
+    class="tl edit"
+    data-id=${String(i)}
+    tabindex=${l?"0":x}
+  >
+    <span class=${n}><ha-icon class="room-ic" icon=${e}></ha-icon></span>
+    <span class="name">${t}</span>
+    ${o?Ns(s??u("room_drag_to_reorder",r),r):x}
+  </div>`}var Hi=class extends ue{static properties={_zone:{state:!0},_managing:{state:!0},_sharedRev:{state:!0},_autoRev:{state:!0},_accSortGen:{state:!0},_autoSortGen:{state:!0}};static styles=[ae,be,pi,mi,zt,Cs,_n,L`
       :host { display: block; --pad: var(--scenic-zha-pad, 16px); }
       .body { padding: 0 var(--pad) 32px; }
       [hidden] { display: none !important; }
@@ -9606,9 +1847,8 @@
       .head h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
                  text-transform: uppercase; color: var(--secondary-text-color); }
       .slot { display: inline-flex; align-items: center; gap: 8px; }
-    `,
-      HEAD_PEN_CSS,
-      i`
+      .snav-slot { display: contents; }
+    `,fi,L`
       .scene-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; padding-left: 4px; }
       .sc-gal, .sc-add { border: 0; cursor: pointer; background: var(--tt-card); color: var(--primary-text-color);
                          box-shadow: var(--tt-rim), var(--tt-raise); -webkit-tap-highlight-color: transparent;
@@ -9664,723 +1904,135 @@
       .auto-list .tl:not(.on) .sub { opacity: 0.78; }
       .auto-list .tl.unavailable :is(.run-btn, .ha-sw) { pointer-events: none; }
       .auto-list .tl.edit { padding: 0 14px; }
-    `,
-      AUTO_EDIT_ROW_CSS
-    ];
-    _roomsAreasRef;
-    _roomsWatchIds;
-    _roomsStateTracker;
-    _body;
-    _ro;
-    _width;
-    _token;
-    _zone;
-    _display;
-    _children;
-    _strips;
-    _rows;
-    _scroll;
-    _scenes;
-    _acc;
-    _autos;
-    _penBtn;
-    _sceneActions;
-    _managing;
-    _ownedSheets;
-    constructor() {
-      super();
-      this._roomsAreasRef = null;
-      this._roomsWatchIds = null;
-      this._roomsStateTracker = null;
-      this._body = null;
-      this._ro = null;
-      this._width = 0;
-      this._token = null;
-      this._zone = null;
-      this._display = { name: "", icon: "mdi:lightbulb-group" };
-      this._children = [];
-      this._strips = [];
-      this._rows = [];
-      this._scroll = /* @__PURE__ */ new Map();
-      this._scenes = null;
-      this._acc = null;
-      this._autos = null;
-      this._penBtn = null;
-      this._sceneActions = null;
-      this._managing = false;
-      this._ownedSheets = /* @__PURE__ */ new Set();
-    }
-    get _roomConfig() {
-      return this._config;
-    }
-    _validate(config) {
-      const cfg = config;
-      if (cfg?.zone_id == null || cfg.zone_id === "") throw new Error("zone_id is required");
-    }
-    setConfig(config) {
-      super.setConfig(config);
-      if (this._body) {
-        this._resetState();
-        this._body.replaceChildren();
-        if (this._hass) this._start();
-      }
-    }
-    getCardSize() {
-      return 8;
-    }
-    _onHass(hass, prev) {
-      if (hass) setRoomsHass(hass);
-      if (!prev && hass && this._config && this._body) this._start();
-      for (const child of this._children) child.hass = hass;
-      if (hass) {
-        for (const picker of openPickers) picker.setHass(hass);
-        for (const routine of openRoutineSheets) routine.hass = hass;
-      }
-      this._syncAutomations();
-      this._maybeCheckRooms(hass);
-      if (prev && hass && (hass.language !== prev.language || hass.locale?.language !== prev.locale?.language) && this._zone && this._body) {
-        this._show();
-      }
-    }
-    _maybeCheckRooms(hass) {
-      watchRoomEntities(
-        this,
-        hass,
-        () => {
-          const z2 = this._zone;
-          if (!z2) return [];
-          return [
-            ...new Set(
-              [
-                z2.light_entity_id,
-                ...(z2.lamps ?? []).map((l4) => l4.entity_id),
-                ...(z2.plugs ?? []).map((p4) => p4.entity_id)
-              ].filter(Boolean)
-            )
-          ];
-        },
-        Boolean(this._zone)
-      );
-    }
-    _resetRoomWatch() {
-      this._roomsWatchIds = null;
-      this._roomsStateTracker = { _seen: null };
-      this._roomsAreasRef = this._hass?.areas ?? null;
-    }
-    _trackSheet(sheet) {
-      if (!sheet) return null;
-      if (!this.isConnected) {
-        sheet.close?.();
-        return null;
-      }
-      if (!this._ownedSheets) this._ownedSheets = /* @__PURE__ */ new Set();
-      this._ownedSheets.add(sheet);
-      sheet.addEventListener?.("close", () => this._ownedSheets?.delete(sheet), { once: true });
-      return sheet;
-    }
-    _manageEsc = (ev) => {
-      if (ev.key === "Escape" && this._managing && !openSheets.size) {
-        this._setManaging(false);
-        this._syncManageBtn();
-      }
-    };
-    connectedCallback() {
-      super.connectedCallback();
-      if (this._body) this._ro?.observe(this._body);
-      window.addEventListener("keydown", this._manageEsc);
-      if (this._hass && this._config) watchShared(this._hass, this);
-    }
-    _destroyBuilt() {
-      for (const strip of this._strips || []) strip.destroy?.();
-      this._acc?.sorter?.destroy?.();
-      this._autos?.sorter?.destroy?.();
-    }
-    _resetState() {
-      this._destroyBuilt();
-      this._children = [];
-      this._strips = [];
-      this._rows = [];
-      this._zone = null;
-      this._scenes = null;
-      this._acc = null;
-      this._autos = null;
-      this._penBtn = null;
-      this._sceneActions = null;
-      this._managing = false;
-      this._ownedSheets = /* @__PURE__ */ new Set();
-      this._resetRoomWatch();
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      window.removeEventListener("keydown", this._manageEsc);
-      unwatchShared(this);
-      this._ro?.disconnect();
-      this._destroyBuilt();
-      const sheets = [...this._ownedSheets || []];
-      this._ownedSheets?.clear();
-      for (const sheet of sheets) sheet.close?.();
-    }
-    shouldUpdate() {
-      return !this.hasUpdated;
-    }
-    render() {
-      return b2`<div class="body"></div>`;
-    }
-    firstUpdated(_changed) {
-      this._body = this.renderRoot.querySelector(".body");
-      if (!this._body) return;
-      this._body.addEventListener("scenic-zha-open-light", (ev) => {
-        ev.stopPropagation();
-        const detail = ev.detail;
-        const lamps = Array.isArray(this._zone?.lamps) ? this._zone.lamps : [];
-        const lamp = lamps.find((l4) => l4.entity_id === detail?.entity_id);
-        if (lamp && this._hass) {
-          this._trackSheet(openLightPicker(this._hass, this._zone, lamp, { host: this })?.sheet ?? null);
-        }
-      });
-      this._ro?.disconnect();
-      this._ro = new ResizeObserver(() => {
-        if (!this._body) return;
-        const pad = parseFloat(getComputedStyle(this._body).paddingLeft) || 0;
-        this._width = this._body.clientWidth - pad;
-        this._size();
-      });
-      if (this.isConnected) this._ro.observe(this._body);
-      if (this._hass && this._config) this._start();
-    }
-    _start() {
-      if (!this._hass) return;
-      if (this.isConnected !== false) watchShared(this._hass, this);
-      void this._load();
-    }
-    async _load() {
-      if (!this._hass || !this._roomConfig) return;
-      const token = this._token = {};
-      const setup = lastSetup || await loadSetup(this._hass).catch(() => null);
-      const zone = token === this._token && setup ? findZone(setup, this._roomConfig) : null;
-      if (!zone || !setup) return;
-      this._zone = zone;
-      this._resetRoomWatch();
-      this._display = zoneDisplay(zone, areaCounts(setup.zones));
-      this._show();
-    }
-    _card(config) {
-      const tag = String(config.type ?? "").replace(/^custom:/, "");
-      const card = document.createElement(tag);
-      card.setConfig(config);
-      if (this._hass) card.hass = this._hass;
-      this._children.push(card);
-      return card;
-    }
-    _forget(card) {
-      this._children = this._children.filter((c4) => c4 !== card);
-    }
-    _section(title, content) {
-      const slot = mk("span", { className: "slot" });
-      const head = mk("div", { className: "head" }, mk("h2", { textContent: title }), slot);
-      if (content.classList?.contains("strip")) attachScrollButtons(content, slot, title, this._hass);
-      return mk("section", {}, head, content);
-    }
-    _size() {
-      if (!(this._width > 0)) return;
-      const { cw, rh } = stripSizes(this._width);
-      for (const strip of this._strips) strip.size(this._width);
-      for (const row of this._rows) {
-        row.style.setProperty("--cw", `${cw}px`);
-        row.style.setProperty("--rh", `${rh}px`);
-        row._syncScrollNav?.();
-      }
-    }
-    _syncManageBtn() {
-      if (!this._penBtn) return;
-      syncEditPenButton(this._penBtn, this._managing, {
-        editLabel: t3("room_manage", this._hass),
-        doneLabel: t3("room_manage_done", this._hass),
-        lang: this._hass
-      });
-    }
-    _show() {
-      const zone = this._zone;
-      const cfg = this._roomConfig;
-      if (!zone || !cfg || !this._body) return;
-      const lamps = Array.isArray(zone.lamps) ? zone.lamps : [];
-      const zid = String(zone.zone_id);
-      this._destroyBuilt();
-      this._children = [];
-      this._strips = [];
-      this._rows = [];
-      this._acc = null;
-      this._autos = null;
-      this._penBtn = null;
-      this._sceneActions = null;
-      this._body.replaceChildren();
-      const strip = new SceneStrip(this, {
-        zoneId: zid,
-        roomName: this._display.name,
-        selectEntityId: zone.select_entity_id,
-        roomLight: zone.light_entity_id,
-        memberEntities: lamps.map((l4) => l4.entity_id).filter(Boolean),
-        dynamicSwitch: zone.dynamic_switch_entity_id || null,
-        admin: Boolean(this._hass?.user?.is_admin)
-      });
-      strip.restoreScroll(this._scroll, `R:${zid}`);
-      this._strips.push(strip);
-      this._scenes = this._section(t3("room_scenes", this._hass), strip.grid);
-      if (strip.admin) {
-        if (this._managing) strip.setEditing(true);
-        const slot = this._scenes.querySelector(".slot");
-        const penBtn = makeEditPenButton(this._managing, {
-          editLabel: t3("room_manage", this._hass),
-          doneLabel: t3("room_manage_done", this._hass),
-          lang: this._hass
-        });
-        this._penBtn = penBtn;
-        penBtn.addEventListener("click", () => {
-          this._setManaging(!strip.editing);
-          this._syncManageBtn();
-        });
-        slot?.append(penBtn);
-        const trio = makeTrioDiscs("span");
-        const onSheet = (sheet) => {
-          this._trackSheet(sheet);
-        };
-        const isAlive = () => Boolean(this.isConnected);
-        const galBtn = mk("button", { type: "button", className: "sc-gal" }, trio, mk("span", { textContent: t3("room_scene_gallery", this._hass) }));
-        galBtn.addEventListener("click", () => {
-          if (!this._hass) return;
-          this._trackSheet(addSceneSheet(
-            this._hass,
-            { zone_id: zid, name: this._display.name },
-            { view: "gallery", rootView: "gallery", onSheet, isAlive }
-          ));
-        });
-        const addLabel = t3("room_create_or_add_scene", this._hass);
-        const addBtn = mk("button", { type: "button", className: "sc-add", title: addLabel }, haIcon("mdi:plus"));
-        addBtn.setAttribute("aria-label", addLabel);
-        addBtn.addEventListener("click", () => {
-          if (!this._hass) return;
-          this._trackSheet(addSceneSheet(
-            this._hass,
-            { zone_id: zid, name: this._display.name },
-            { view: "hub", rootView: "hub", onSheet, isAlive }
-          ));
-        });
-        const actions = mk("div", { className: "scene-actions" }, galBtn, addBtn);
-        actions.hidden = Boolean(cfg.embedded) && !this._managing;
-        this._sceneActions = actions;
-        this._scenes.append(actions);
-      } else {
-        this._managing = false;
-      }
-      this._body.append(
-        this._card({ ...zoneHead(zone, this._display, lastSetup?.zones), ...cfg.back ? { back: true } : {} }),
-        this._scenes
-      );
-      if (lamps.length > 0) {
-        const row2 = this._row();
-        for (const l4 of lamps) {
-          row2.append(this._card({
-            type: "custom:scenic-zha-light-tile",
-            entity: l4.entity_id,
-            ...l4.name ? { name: l4.name } : {},
-            has_signify: Boolean(l4.signify),
-            member_meta: { [l4.entity_id]: { signify: Boolean(l4.signify), dimmable: l4.kind !== "on_off" } }
-          }));
-        }
-        this._body.append(this._section(t3("room_lights", this._hass), row2));
-      }
-      const row = this._row();
-      const accSorter = sortable(
-        row,
-        () => [...row.children],
-        () => Boolean(this._managing),
-        (order) => {
-          if (!this._hass) return;
-          changeShared(this._hass, { type: "set_zone_accessory_order", zone_id: zid, order }, (data) => {
-            data.zone_accessory_orders = { ...data.zone_accessory_orders || {}, [zid]: order };
-          });
-        },
-        { autoScroll: true, onDrop: () => this._syncAccessories() }
-      );
-      this._acc = { section: this._section(t3("room_accessories", this._hass), row), row, key: null, cards: [], sorter: accSorter };
-      if (this._managing) {
-        row.toggleAttribute("managing", true);
-        accSorter.sync();
-      }
-      this._body.append(this._acc.section);
-      const autoList = mk("div", { className: "auto-list" });
-      const autoSorter = sortable(
-        autoList,
-        () => [...autoList.children],
-        () => Boolean(this._managing),
-        (order) => {
-          if (!this._hass) return;
-          changeShared(this._hass, { type: "set_automation_order", order }, (data) => {
-            const baseline = (data.room_automations ?? []).map((a3) => a3.entity_id);
-            data.automation_order = mergeAutomationOrder(data.automation_order ?? [], order, baseline);
-          });
-        },
-        { handle: ".handle", onDrop: () => this._syncAutomations(true) }
-      );
-      this._autos = {
-        section: this._section(t3("room_automations", this._hass), autoList),
-        list: autoList,
-        sig: null,
-        sorter: autoSorter,
-        pendingKey: null,
-        localeKey: null,
-        tracker: { _seen: null }
-      };
-      if (this._managing) {
-        autoList.toggleAttribute("managing", true);
-        autoSorter.sync();
-      }
-      this._body.append(this._autos.section);
-      this._sharedChanged();
-      this._size();
-    }
-    _setManaging(on) {
-      this._managing = Boolean(on);
-      if (this._sceneActions) {
-        this._sceneActions.hidden = Boolean(this._roomConfig?.embedded) && !this._managing;
-      }
-      this._strips[0]?.setEditing(this._managing);
-      if (this._acc) {
-        this._acc.row.toggleAttribute("managing", this._managing);
-        this._acc.sorter.sync();
-        this._syncAccessories();
-      }
-      if (this._autos) {
-        this._autos.list.toggleAttribute("managing", this._managing);
-        this._autos.sorter.sync();
-        this._syncAutomations(true);
-      }
-    }
-    // A one-row strip for lights and accessories.
-    _row() {
-      const row = mk("div", { className: "strip" });
-      freeScroll(row, { skip: () => Boolean(this._managing) });
-      this._rows.push(row);
-      return row;
-    }
-    _sharedChanged() {
-      const zone = this._zone;
-      if (!zone || !this._body) return;
-      const fresh = this._roomConfig ? findZone(lastSetup, this._roomConfig) : null;
-      if (fresh && fresh !== zone && lastSetup) {
-        this._zone = fresh;
-        this._resetRoomWatch();
-        this._display = zoneDisplay(fresh, areaCounts(lastSetup.zones));
-        this._show();
-        return;
-      }
-      const zid = String(zone.zone_id);
-      const zoneScenes = shared.data?.zone_scenes?.[zid] ?? zone.scenes;
-      const [strip] = this._strips;
-      strip?.sync(zoneScenes, shared.data?.layouts?.[zid]);
-      if (this._scenes && strip) this._scenes.hidden = !strip.count && !strip.admin;
-      if (this._acc) this._syncAccessories();
-      if (this._autos) this._syncAutomations(true);
-      for (const child of this._children) child.refreshShared?.();
-    }
-    _syncAccessories() {
-      const zone = this._zone;
-      const acc = this._acc;
-      if (!zone || !acc || acc.sorter?.isDragging()) return;
-      const zid = String(zone.zone_id);
-      const managing = Boolean(this._managing);
-      const switches = (shared.data?.switches ?? []).filter((sw) => (sw.zone_ids ?? []).map(String).includes(zid));
-      const plugs = mergeZonePlugs(zone.plugs, shared.data?.labelled_plugs?.[zid]);
-      const combined = applyEntityOrder(
-        [
-          ...switches.map((sw) => ({ kind: "switch", id: sw.entity_id, sw })),
-          ...plugs.map((plug) => ({ kind: "plug", id: plug.entity_id, plug }))
-        ],
-        shared.data?.zone_accessory_orders?.[zid],
-        (item) => item.id
-      );
-      const key = JSON.stringify([managing, switches, plugs, combined.map((item) => item.id)]);
-      if (key === acc.key) return;
-      acc.key = key;
-      for (const card of acc.cards) this._forget(card);
-      acc.cards = [];
-      const children = combined.map((item) => {
-        if (item.kind === "switch") {
-          const sw = item.sw;
-          const tile = mk(
-            "button",
-            { type: "button", className: "sw" },
-            mk("span", { className: "si" }, haIcon(sw.kind === "tap_dial" ? "mdi:knob" : "mdi:light-switch")),
-            mk("span", { className: "swn", textContent: sw.name })
-          );
-          tile.dataset.id = sw.entity_id;
-          tile.toggleAttribute("editing", managing);
-          if (managing) tile.append(makeGripHandle(void 0, this._hass));
-          tile.addEventListener("click", () => {
-            if (!tile.hasAttribute("editing")) this._openSwitch(sw);
-          });
-          return tile;
-        }
-        const plug = item.plug;
-        const card = this._card({
-          type: "custom:scenic-zha-light-tile",
-          entity: plug.entity_id,
-          ...plug.name ? { name: plug.name } : {},
-          plug: true
-        });
-        card.dataset.id = plug.entity_id;
-        card.toggleAttribute("editing", managing);
-        card.tabIndex = managing ? 0 : -1;
-        card.replaceChildren(...managing ? [makeGripHandle(void 0, this._hass)] : []);
-        acc.cards.push(card);
-        return card;
-      });
-      keepFocus(this, managing, acc.row, () => {
-        acc.row.replaceChildren(...children);
-        return acc.row;
-      });
-      acc.section.hidden = !acc.row.children.length;
-      acc.row._syncScrollNav?.();
-    }
-    // A read-only panel: the scenes, turn-off targets, and state sync settings for a switch.
-    _openSwitch(sw) {
-      const formatSyncDelay = (delay) => {
-        const d3 = Number(delay);
-        if (!(d3 > 0)) return t3("room_switch_immediately", this._hass);
-        return t3("room_switch_seconds", this._hass, { n: Number.isInteger(d3) ? d3 : Number(d3.toFixed(1)) });
-      };
-      const headingStyle = "font-size: 14px; font-weight: 500; color: var(--secondary-text-color);";
-      const listStyle = "list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;";
-      const swatchIconStyle = "width: 28px; height: 28px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); outline: 1px solid var(--divider-color); outline-offset: -1px;";
-      const subStyle = "font-size: 12px; color: var(--secondary-text-color);";
-      const isSyncOnly = sw.kind === "bound_switch_sync";
-      const detached = sw.kind === "detached_switch";
-      const targetLights = detached && Array.isArray(sw.lights) && sw.lights.length ? sw.lights.join(", ") : "";
-      const syncs = Array.isArray(sw.sync) ? sw.sync : [];
-      const sections = [];
-      const makeLabel = (label, sub = "") => sub ? mk(
-        "div",
-        { style: "display: flex; flex-direction: column; gap: 2px; min-width: 0;" },
-        mk("span", { textContent: label }),
-        mk("span", { textContent: sub, style: subStyle })
-      ) : mk("span", { textContent: label });
-      if (!isSyncOnly) {
-        const heading = mk("div", {
-          textContent: t3(sw.kind === "tap_dial" ? "room_switch_buttons" : detached ? "room_switch_toggles" : "room_switch_steps_through", this._hass),
-          style: headingStyle
-        });
-        const listEl = mk("ol", { style: listStyle });
-        const items = sw.scenes ?? [];
-        if (detached && !items.length) {
-          const swatch = mk("span", { style: swatchIconStyle });
-          const ic = haIcon("mdi:lightbulb-outline");
-          ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
-          swatch.append(ic);
-          listEl.append(mk(
-            "li",
-            { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
-            swatch,
-            makeLabel(t3("room_switch_last_state", this._hass), targetLights)
-          ));
-        }
-        items.forEach((item, i7) => {
-          const swatch = mk("span", {
-            style: "width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;"
-          });
-          let label = t3("room_switch_empty", this._hass);
-          if (item && "kind" in item && item.kind === "off") {
-            swatch.style.cssText += " display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);";
-            const ic = haIcon("mdi:power");
-            ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
-            swatch.append(ic);
-            label = item.name;
-          } else {
-            const full = item && item.zone_id ? shared.data?.zone_scenes?.[item.zone_id]?.find((s4) => s4.key === item.key) : void 0;
-            const wash = full ? sceneLook(sceneColours(full), { raw: full.kind === "effect" })["--wash"] : "none";
-            swatch.style.background = `${wash}, var(--card-background-color)`;
-            const swImgUrl = full ? sceneImageUrl(full) : null;
-            if (swImgUrl) {
-              const img = mk("img", {
-                alt: "",
-                loading: "lazy",
-                decoding: "async",
-                src: swImgUrl,
-                style: "width: 100%; height: 100%; object-fit: cover; display: block;"
-              });
-              img.addEventListener("error", () => img.remove());
-              swatch.append(img);
-            }
-            if (item && "off" in item && item.off) label = t3("room_switch_off_target", this._hass, { name: item.name, off: item.off });
-            else label = item?.name || t3("room_switch_empty", this._hass);
-          }
-          listEl.append(mk(
-            "li",
-            { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" },
-            ...detached ? [] : [mk("span", { textContent: String(i7 + 1), style: "width: 20px; color: var(--secondary-text-color);" })],
-            swatch,
-            makeLabel(label, detached ? targetLights : "")
-          ));
-        });
-        sections.push(heading, listEl);
-      }
-      let sheet = null;
-      if (syncs.length) {
-        sections.push(mk("div", {
-          textContent: t3("room_switch_state_sync", this._hass),
-          style: `${sections.length ? "margin-top: 16px; " : ""}${headingStyle}`
-        }));
-        const syncList = mk("ol", { style: listStyle });
-        for (const item of syncs) {
-          const swatch = mk("span", { style: swatchIconStyle });
-          const ic = haIcon("mdi:sync");
-          ic.style.cssText = "color: var(--secondary-text-color); --mdc-icon-size: 16px;";
-          swatch.append(ic);
-          const delayNum = Number(item.delay);
-          const delayText = delayNum > 0 ? t3("room_switch_polls_after", this._hass, { delay: formatSyncDelay(delayNum) }) : t3("room_switch_polls_immediately", this._hass);
-          const sub = !isSyncOnly && item.name && item.name !== sw.name ? `${item.name} · ${delayText}` : delayText;
-          const primary = Array.isArray(item.lights) && item.lights.length ? item.lights.join(", ") : t3("room_switch_bound_lights", this._hass);
-          const textCol = mk(
-            "div",
-            { style: "flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;" },
-            mk("span", { textContent: primary }),
-            mk("span", { textContent: sub, style: subStyle })
-          );
-          const rowChildren = [swatch, textCol];
-          const itemConfigId = item.config_id;
-          if (this._hass?.user?.is_admin && !isSyncOnly && itemConfigId) {
-            const editSyncLabel = t3("room_switch_edit_sync", this._hass);
-            const editBtn = mk(
-              "button",
-              {
-                type: "button",
-                title: editSyncLabel,
-                ariaLabel: editSyncLabel,
-                style: "background: none; border: 0; padding: 6px; cursor: pointer; color: var(--secondary-text-color); border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;",
-                onclick: () => {
-                  sheet?.close();
-                  openHaEditor("automation", itemConfigId);
-                }
-              },
-              haIcon("mdi:pencil-outline")
-            );
-            editBtn.setAttribute("aria-label", editSyncLabel);
-            rowChildren.push(editBtn);
-          }
-          syncList.append(mk("li", { style: "display: flex; align-items: center; gap: 12px; font-size: 14px;" }, ...rowChildren));
-        }
-        sections.push(syncList);
-      }
-      const body = mk("div", { style: "padding: 8px 24px" }, ...sections);
-      const swConfigId = sw.config_id;
-      const footer = sheetFooter([
-        this._hass?.user?.is_admin && swConfigId ? penButton(t3("routine_edit_ha", this._hass), () => {
-          sheet?.close();
-          openHaEditor("automation", swConfigId);
-        }) : null,
-        textButton(t3("common_close", this._hass), () => sheet?.close())
-      ]);
-      sheet = openSheet({ title: sw.name, body, footer });
-      this._trackSheet(sheet);
-    }
-    _syncAutomations(force = false) {
-      const box = this._autos;
-      const zone = this._zone;
-      if (!box || !zone || box.sorter?.isDragging()) return;
-      const zid = String(zone.zone_id);
-      const states = this._hass?.states ?? {};
-      const items = roomAutomationsFor(zid);
-      const ids = items.map((a3) => a3.entity_id);
-      const watchIds = [.../* @__PURE__ */ new Set([...ids, ...items.flatMap((a3) => summaryHelperIds(a3.summary))])];
-      const pendingKey = ids.map((id) => `${id}:${routinePending.get(id)?.value ?? ""}`).join(",");
-      const localeKey = `${this._hass?.language || ""}|${this._hass?.locale?.language || ""}|${this._hass?.locale?.time_format || ""}`;
-      const changed = !this._hass || statesChanged(box.tracker, this._hass, watchIds);
-      if (!force && box.pendingKey === pendingKey && box.localeKey === localeKey && !changed) return;
-      box.pendingKey = pendingKey;
-      box.localeKey = localeKey;
-      const managing = Boolean(this._managing);
-      const list = items.map((item) => {
-        const id = item.entity_id;
-        const st = states[id];
-        const off = !st || st.state === "unavailable";
-        const on = routineOn(id, st);
-        const script = entityDomain(id) === "script";
-        const running = !off && !script && on && Number(st?.attributes?.current) > 0;
-        const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: zid, lang: this._hass });
-        const subText = off ? t3("state_unavailable", this._hass) : script ? t3(on ? "routine_running" : "routine_script", this._hass) : summaryText ? running ? t3("routine_running_summary", this._hass, { summary: summaryText }) : summaryText : t3(running ? "routine_running" : on ? "state_on" : "state_off", this._hass);
-        return {
-          id,
-          name: st?.attributes?.friendly_name || id,
-          icon: automationIcon(id, st, item.summary),
-          on,
-          off,
-          script,
-          subText
-        };
-      });
-      const sig = JSON.stringify(
-        managing ? [true, list.map(({ id, name, icon }) => [id, name, icon])] : [false, list]
-      );
-      if (sig === box.sig) return;
-      box.sig = sig;
-      box.section.hidden = !list.length;
-      const children = managing ? list.map((r5) => makeEditRow({ id: r5.id, icon: r5.icon, name: r5.name, badgeClass: "badge auto-ic", lang: this._hass })) : list.map((r5) => {
-        const ic = haIcon(r5.icon);
-        ic.classList.add("room-ic");
-        const badge = mk("span", { className: "badge auto-ic" }, ic);
-        const meta = mk(
-          "span",
-          { className: "meta" },
-          mk("span", { className: "name", textContent: r5.name }),
-          mk("span", { className: "sub", textContent: r5.subText })
-        );
-        const openBtn = mk("button", { type: "button", className: "open" }, badge, meta);
-        openBtn.setAttribute("aria-label", t3("routine_open_name", this._hass, { name: r5.name }));
-        openBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          this._openRoutine(r5.id);
-        });
-        const ctrl = makeRoutineControl({
-          id: r5.id,
-          isScript: r5.script,
-          getHass: () => this._hass,
-          ...r5.script ? { title: t3("routine_run_name", this._hass, { name: r5.name }) } : {},
-          lang: this._hass
-        });
-        ctrl.setAttribute("aria-label", t3(r5.script ? "routine_run_name" : "routine_toggle_name", this._hass, { name: r5.name }));
-        if (!r5.script) ctrl.checked = r5.on;
-        ctrl.disabled = r5.off;
-        const tile = mk("div", { className: `tl${r5.on ? " on" : ""}${r5.off ? " unavailable" : ""}` }, openBtn, ctrl);
-        tile.dataset.id = r5.id;
-        tile.addEventListener("click", (ev) => {
-          if (ev.target?.closest(".ha-sw, .run-btn")) return;
-          ev.stopPropagation();
-          this._openRoutine(r5.id);
-        });
-        return tile;
-      });
-      keepFocus(this, managing, box.list, () => {
-        box.list.replaceChildren(...children);
-        return box.list;
-      });
-    }
-    _openRoutine(entityId) {
-      if (!this._zone) return;
-      const routine = document.createElement("scenic-zha-routine");
-      routine.setConfig({ type: "custom:scenic-zha-routine", entity_id: entityId, zone_id: String(this._zone.zone_id), sheet: true });
-      if (this._hass) routine.hass = this._hass;
-      const label = this._hass?.states?.[entityId]?.attributes?.friendly_name || entityId;
-      const sheet = openSheet({ title: "", label, body: routine });
-      this._trackSheet(sheet);
-      routine.addEventListener("scenic-zha-close", () => sheet.close());
-      openRoutineSheets.add(routine);
-      sheet.addEventListener("close", () => openRoutineSheets.delete(routine));
-    }
-  };
-
-  // frontend/src/app.ts
-  var ScenicZhaApp = class extends ScenicZhaCard {
-    static styles = [
-      i`
+    `,Qr];_roomsAreasRef;_roomsWatchIds;_roomsStateTracker;_body;_ro;_width;_token;_display;_strip;_stripCards;_scroll;_ownedSheets;_headCfg;_headCfgBack;_lampCfgs;_plugCfgs;_appliedCfg;_freeScrollAttached;_scrollNavMeta;_scenesNavSlot;_lightsNavSlot;_lightsRow;_accNavSlot;_accRow;_accListEl;_accSorter;_accScrollRestore;_pendingFocusAccId;_autoListEl;_autoSorter;_pendingFocusAutoId;_autoTracker;_autoPendingKey;_autoLocaleKey;_autoSig;constructor(){super(),this._zone=null,this._managing=!1,this._sharedRev=0,this._autoRev=0,this._accSortGen=0,this._autoSortGen=0,this._roomsAreasRef=null,this._roomsWatchIds=null,this._roomsStateTracker=null,this._body=null,this._ro=null,this._width=0,this._token=null,this._display={name:"",icon:"mdi:lightbulb-group"},this._strip=null,this._stripCards=[],this._scroll=new Map,this._ownedSheets=new Set,this._headCfg=null,this._headCfgBack=!1,this._lampCfgs=new Map,this._plugCfgs=new Map,this._appliedCfg=new WeakMap,this._freeScrollAttached=new WeakSet,this._scrollNavMeta=new WeakMap,this._scenesNavSlot=null,this._lightsNavSlot=null,this._lightsRow=null,this._accNavSlot=null,this._accRow=null,this._accListEl=null,this._accSorter=null,this._accScrollRestore=null,this._pendingFocusAccId=null,this._autoListEl=null,this._autoSorter=null,this._pendingFocusAutoId=null,this._autoTracker={_seen:null},this._autoPendingKey=null,this._autoLocaleKey=null,this._autoSig=null}get _roomConfig(){return this._config}_validate(e){let t=e;if(t?.zone_id==null||t.zone_id==="")throw new Error("zone_id is required")}setConfig(e){super.setConfig(e),this._body&&(this._resetState(),this._hass&&this._start())}getCardSize(){return 8}_forwardHass(e){for(let t of this._stripCards)t.hass=e;for(let t of this.renderRoot?.querySelectorAll("scenic-zha-light-bar, scenic-zha-light-tile")??[])t.hass=e}_onHass(e,t){if(e&&ai(e),!t&&e&&this._config&&this._body&&this._start(),this._forwardHass(e),e){for(let s of Ie)s.setHass(e);for(let s of Ze)s.hass=e}let n=!!(t&&e&&(e.language!==t.language||e.locale?.language!==t.locale?.language||e.locale?.time_format!==t.locale?.time_format));this._checkAutomationsChanged(e,n),this._maybeCheckRooms(e),n&&this._zone&&(this._sharedRev+=1)}_maybeCheckRooms(e){Is(this,e,()=>{let t=this._zone;return t?[...new Set([t.light_entity_id,...(t.lamps??[]).map(n=>n.entity_id),...(t.plugs??[]).map(n=>n.entity_id)].filter(Boolean))]:[]},!!this._zone)}_resetRoomWatch(){this._roomsWatchIds=null,this._roomsStateTracker={_seen:null},this._roomsAreasRef=this._hass?.areas??null}_trackSheet(e){return e?this.isConnected?(this._ownedSheets||(this._ownedSheets=new Set),this._ownedSheets.add(e),e.addEventListener?.("close",()=>this._ownedSheets?.delete(e),{once:!0}),e):(e.close?.(),null):null}_manageEsc=e=>{e.key==="Escape"&&this._managing&&!Re.size&&(this._managing=!1)};connectedCallback(){super.connectedCallback(),this._body&&this._ro?.observe(this._body),window.addEventListener("keydown",this._manageEsc),this._hass&&this._config&&_e(this._hass,this)}_destroyBuilt(){this._strip?.destroy(),this._accSorter?.destroy(),this._accSorter=null,this._accListEl=null,this._autoSorter?.destroy(),this._autoSorter=null,this._autoListEl=null}_resetState(){this._destroyBuilt(),this._strip=null,this._stripCards=[],this._zone=null,this._managing=!1,this._headCfg=null,this._headCfgBack=!1,this._lampCfgs.clear(),this._plugCfgs.clear(),this._appliedCfg=new WeakMap,this._autoTracker={_seen:null},this._autoPendingKey=null,this._autoLocaleKey=null,this._autoSig=null,this._pendingFocusAccId=null,this._pendingFocusAutoId=null,this._accScrollRestore=null,this._ownedSheets=new Set,this._resetRoomWatch()}disconnectedCallback(){super.disconnectedCallback(),window.removeEventListener("keydown",this._manageEsc),Xe(this),this._ro?.disconnect(),this._destroyBuilt();let e=[...this._ownedSheets||[]];this._ownedSheets?.clear();for(let t of e)t.close?.()}firstUpdated(e){this._body=this.renderRoot.querySelector(".body"),this._body&&(this._body.addEventListener("scenic-zha-open-light",t=>{t.stopPropagation();let n=t.detail,r=(Array.isArray(this._zone?.lamps)?this._zone.lamps:[]).find(o=>o.entity_id===n?.entity_id);r&&this._hass&&this._trackSheet(wo(this._hass,this._zone,r,{host:this})?.sheet??null)}),this._ro?.disconnect(),this._ro=new ResizeObserver(()=>{if(!this._body)return;let t=parseFloat(getComputedStyle(this._body).paddingLeft)||0;this._width=this._body.clientWidth-t,this._size()}),this.isConnected&&this._ro.observe(this._body),this._hass&&this._config&&this._start())}_applyZone(e,t){this._strip?.destroy(),this._stripCards=[],this._zone=e,this._resetRoomWatch(),this._display=ht(e,Pt(t));let n=!!this._roomConfig?.back;this._headCfgBack=n,this._headCfg={...si(e,this._display,t),...n?{back:!0}:{}},this._lampCfgs.clear();for(let l of Array.isArray(e.lamps)?e.lamps:[])this._lampCfgs.set(l.entity_id,{type:"custom:scenic-zha-light-tile",entity:l.entity_id,...l.name?{name:l.name}:{},has_signify:!!l.signify,member_meta:{[l.entity_id]:{signify:!!l.signify,dimmable:l.kind!=="on_off"}}});this._plugCfgs.clear(),this._appliedCfg=new WeakMap;let s=Array.isArray(e.lamps)?e.lamps:[],r=String(e.zone_id),o=new Pi(this,{zoneId:r,roomName:this._display.name,selectEntityId:e.select_entity_id,roomLight:e.light_entity_id,memberEntities:s.map(l=>l.entity_id).filter(Boolean),dynamicSwitch:e.dynamic_switch_entity_id||null,admin:!!this._hass?.user?.is_admin});o.restoreScroll(this._scroll,`R:${r}`),this._strip=o,this._autoTracker={_seen:null},this._autoPendingKey=null,this._autoLocaleKey=null,this._autoSig=null,this._sharedRev+=1}_start(){this._hass&&(this.isConnected!==!1&&_e(this._hass,this),this._load())}async _load(){if(!this._hass||!this._roomConfig)return;let e=this._token={},t=I||await Oe(this._hass).catch(()=>null),n=e===this._token&&t?ve(t,this._roomConfig):null;!n||!t||this._applyZone(n,t.zones)}_card(e){let t=String(e.type??"").replace(/^custom:/,""),n=document.createElement(t);return n.setConfig(e),this._hass&&(n.hass=this._hass),this._stripCards.push(n),n}_forget(e){this._stripCards=this._stripCards.filter(t=>t!==e)}_size(){if(!(this._width>0))return;let{cw:e,rh:t}=Vn(this._width);this._strip?.size(this._width);for(let n of[this._lightsRow,this._accRow])n&&(n.style.setProperty("--cw",`${e}px`),n.style.setProperty("--rh",`${t}px`),n._syncScrollNav?.())}_sharedChanged(){let e=this._zone;if(!e)return;let t=this._roomConfig?ve(I,this._roomConfig):null;if(t&&t!==e&&I){this._applyZone(t,I.zones);return}if(this._checkAutomationsChanged(this._hass,!0),!this._accSorter?.isDragging())this._sharedRev+=1;else if(this._strip){let n=String(e.zone_id),s=S.data?.zone_scenes?.[n]??e.scenes;this._strip.sync(s,S.data?.layouts?.[n])}for(let n of this._stripCards)n.refreshShared?.();for(let n of this.renderRoot?.querySelectorAll("scenic-zha-light-bar, scenic-zha-light-tile")??[])n.refreshShared?.()}_computeAccessories(e){let t=String(e.zone_id),n=(S.data?.switches??[]).filter(r=>(r.zone_ids??[]).map(String).includes(t)),s=Kr(e.plugs,S.data?.labelled_plugs?.[t]);return Bt([...n.map(r=>({kind:"switch",id:r.entity_id,sw:r})),...s.map(r=>({kind:"plug",id:r.entity_id,plug:r}))],S.data?.zone_accessory_orders?.[t],r=>r.id)}_getPlugCfg(e){let t=JSON.stringify([e.entity_id,e.name||""]),n=this._plugCfgs.get(e.entity_id);if(n&&n.sig===t)return n.cfg;let s={type:"custom:scenic-zha-light-tile",entity:e.entity_id,...e.name?{name:e.name}:{},plug:!0};return this._plugCfgs.set(e.entity_id,{sig:t,cfg:s}),s}_computeAutomations(e){let t=String(e.zone_id),n=this._hass?.states??{},s=Mi(t),r=!!(this._managing&&this._hass?.user?.is_admin),o=s.map(a=>{let c=a.entity_id,d=n[c],h=!d||d.state==="unavailable",p=Je(c,d),m=Ue(c)==="script",f=!h&&!m&&p&&Number(d?.attributes?.current)>0,_=Ai(a,{hass:this._hass,zoneId:t,lang:this._hass}),b=h?u("state_unavailable",this._hass):m?u(p?"routine_running":"routine_script",this._hass):_?f?u("routine_running_summary",this._hass,{summary:_}):_:u(f?"routine_running":p?"state_on":"state_off",this._hass);return{id:c,name:d?.attributes?.friendly_name||c,icon:Ti(c,d,a.summary),on:p,off:h,script:m,subText:b}}),l=JSON.stringify(r?[!0,o.map(({id:a,name:c,icon:d})=>[a,c,d])]:[!1,o]);return{list:o,sig:l}}_checkAutomationsChanged(e,t=!1){let n=this._zone;if(!n||this._autoSorter?.isDragging())return;let s=String(n.zone_id),r=Mi(s),o=r.map(p=>p.entity_id),l=[...new Set([...o,...r.flatMap(p=>$i(p.summary))])],a=o.map(p=>`${p}:${Fe.get(p)?.value??""}`).join(","),c=`${e?.language||""}|${e?.locale?.language||""}|${e?.locale?.time_format||""}`,d=!e||mn(this._autoTracker,e,l);if(!t&&this._autoPendingKey===a&&this._autoLocaleKey===c&&!d)return;this._autoPendingKey=a,this._autoLocaleKey=c;let{sig:h}=this._computeAutomations(n);h!==this._autoSig&&(this._autoSig=h,this._autoRev+=1)}willUpdate(e){e.has("_accSortGen")&&this._accRow&&(this._accScrollRestore=this._accRow.scrollLeft);let t=this._zone;if(!t)return;let n=!!this._roomConfig?.back;if(this._headCfg&&this._headCfgBack!==n){this._headCfgBack=n;let r={...this._headCfg};n?r.back=!0:delete r.back,this._headCfg=r}let s=this._strip;if(s){let r=!!this._hass?.user?.is_admin;s.admin=r,!r&&this._managing&&(this._managing=!1),s.editing!==this._managing&&s.setEditing(this._managing);let o=String(t.zone_id),l=S.data?.zone_scenes?.[o]??t.scenes;s.sync(l,S.data?.layouts?.[o])}this._autoSig=this._computeAutomations(t).sig}updated(e){if(this._accSorter?.sync(),this._autoSorter?.sync(),this._accScrollRestore!==null&&this._accRow&&(this._accRow.scrollLeft=this._accScrollRestore,this._accScrollRestore=null),this._pendingFocusAccId&&this._accRow){let t=this._pendingFocusAccId;this._pendingFocusAccId=null,[...this._accRow.children].find(s=>s.dataset?.id===t)?.focus()}if(this._pendingFocusAutoId&&this._autoListEl){let t=this._pendingFocusAutoId;this._pendingFocusAutoId=null,[...this._autoListEl.children].find(s=>s.dataset?.id===t)?.focus()}this._zone&&(this._syncScrollNav(this._scenesNavSlot,this._strip?.grid??null,u("room_scenes",this._hass)),this._syncScrollNav(this._lightsNavSlot,this._lightsRow,u("room_lights",this._hass)),this._syncScrollNav(this._accNavSlot,this._accRow,u("room_accessories",this._hass)),this._size())}_syncScrollNav(e,t,n){if(!e||!t)return;let s=`${this._hass?.language||""}|${this._hass?.locale?.language||""}`,r=this._scrollNavMeta.get(e);if(r&&r.target===t&&r.lang===s&&r.label===n){t._syncScrollNav?.();return}e.replaceChildren(),ci(t,e,n,this._hass),this._scrollNavMeta.set(e,{target:t,lang:s,label:n})}_applyCardConfig(e,t){if(!e||!t)return;let n=e;this._appliedCfg.get(n)!==t&&(this._appliedCfg.set(n,t),n.setConfig(t),this._hass&&(n.hass=this._hass))}_bindHeadBar=e=>{this._applyCardConfig(e,this._headCfg)};_bindScenesNavSlot=e=>{this._scenesNavSlot=e??null};_bindLightsNavSlot=e=>{this._lightsNavSlot=e??null};_bindLightsRow=e=>{let t=e??null;this._lightsRow=t,t&&!this._freeScrollAttached.has(t)&&(this._freeScrollAttached.add(t),xe(t,{skip:()=>!!this._managing}))};_bindAccNavSlot=e=>{this._accNavSlot=e??null};_bindAccList=e=>{let t=e??null;this._accRow=t,t&&!this._freeScrollAttached.has(t)&&(this._freeScrollAttached.add(t),xe(t,{skip:()=>!!this._managing})),t!==this._accListEl&&(this._accSorter?.destroy(),this._accSorter=null,this._accListEl=t,t&&(this._accSorter=ft(t,()=>[...t.children],()=>!!this._managing,n=>{let s=this.shadowRoot?.activeElement,r=this._managing&&s&&t.contains(s)?s.closest?.("[data-id]")?.dataset.id??null:null;r&&(this._pendingFocusAccId=r);let o=this._zone?String(this._zone.zone_id):null;this._hass&&o&&Ht(this._hass,{type:"set_zone_accessory_order",zone_id:o,order:n},l=>{l.zone_accessory_orders={...l.zone_accessory_orders||{},[o]:n}}),this._accSortGen+=1},{autoScroll:!0,onDrop:()=>{this._accSortGen+=1}}),this._accSorter.sync()))};_bindAutoList=e=>{let t=e??null;t!==this._autoListEl&&(this._autoSorter?.destroy(),this._autoSorter=null,this._autoListEl=t,t&&(this._autoSorter=ft(t,()=>[...t.children],()=>!!this._managing,n=>{let s=this.shadowRoot?.activeElement,r=this._managing&&s&&t.contains(s)?s.closest?.("[data-id]")?.dataset.id??null:null;r&&(this._pendingFocusAutoId=r),this._hass&&Ht(this._hass,{type:"set_automation_order",order:n},o=>{let l=(o.room_automations??[]).map(a=>a.entity_id);o.automation_order=Hs(o.automation_order??[],n,l)}),this._autoSortGen+=1},{handle:".handle",onDrop:()=>{this._autoSortGen+=1}}),this._autoSorter.sync()))};_onPenClick=()=>{this._managing=!this._managing};_openGallery=()=>{if(!this._hass||!this._zone)return;let e=String(this._zone.zone_id);this._trackSheet(yn(this._hass,{zone_id:e,name:this._display.name},{view:"gallery",rootView:"gallery",onSheet:t=>{this._trackSheet(t)},isAlive:()=>!!this.isConnected}))};_openAddScene=()=>{if(!this._hass||!this._zone)return;let e=String(this._zone.zone_id);this._trackSheet(yn(this._hass,{zone_id:e,name:this._display.name},{view:"hub",rootView:"hub",onSheet:t=>{this._trackSheet(t)},isAlive:()=>!!this.isConnected}))};_renderAutomationRow(e,t,n){if(t)return Os({id:e.id,icon:e.icon,name:e.name,badgeClass:"badge auto-ic",lang:this._hass});let s=u("routine_open_name",this._hass,{name:e.name});return y`<div
+      class=${`tl${e.on?" on":""}${e.off?" unavailable":""}`}
+      data-id=${e.id}
+      @click=${r=>{r.target?.closest(".ha-sw, .run-btn")||(r.stopPropagation(),this._openRoutine(e.id))}}
+    >
+      <button
+        type="button"
+        class="open"
+        aria-label=${s}
+        @click=${r=>{r.stopPropagation(),this._openRoutine(e.id)}}
+      >
+        <span class="badge auto-ic"><ha-icon class="room-ic" icon=${e.icon}></ha-icon></span>
+        <span class="meta">
+          <span class="name">${e.name}</span>
+          <span class="sub">${e.subText}</span>
+        </span>
+      </button>
+      ${e.script?y`<button
+            type="button"
+            class="run-btn"
+            title=${u("routine_run_name",this._hass,{name:e.name})}
+            aria-label=${u("routine_run_name",this._hass,{name:e.name})}
+            ?disabled=${e.off}
+            @click=${r=>{r.stopPropagation(),e.off||Ds(this._hass,e.id)}}
+          >
+            <ha-icon icon="mdi:play"></ha-icon>
+          </button>`:n?y`<ha-switch
+              class="ha-sw"
+              aria-label=${u("routine_toggle_name",this._hass,{name:e.name})}
+              .checked=${U(e.on)}
+              .disabled=${e.off}
+              ?disabled=${e.off}
+              @click=${r=>r.stopPropagation()}
+              @change=${r=>{let o=r.currentTarget;(o.disabled||!En(this._hass,e.id,o.checked))&&(o.checked=Je(e.id,this._hass?.states?.[e.id]))}}
+            ></ha-switch>`:y`<input
+              type="checkbox"
+              class="ha-sw"
+              aria-label=${u("routine_toggle_name",this._hass,{name:e.name})}
+              .checked=${U(e.on)}
+              ?disabled=${e.off}
+              @click=${r=>r.stopPropagation()}
+              @change=${r=>{let o=r.currentTarget;(o.disabled||!En(this._hass,e.id,o.checked))&&(o.checked=Je(e.id,this._hass?.states?.[e.id]))}}
+            />`}
+    </div>`}render(){let e=this._zone,t=this._roomConfig;return y`<div class="body">${e&&t?this._renderBody(e,t):x}</div>`}_renderBody(e,t){let n=!!this._hass?.user?.is_admin,s=n&&this._managing,r=this._strip,o=Array.isArray(e.lamps)?e.lamps:[],l=this._computeAccessories(e),{list:a}=this._computeAutomations(e),c=!!(typeof customElements<"u"&&customElements.get("ha-switch")),d=u(s?"room_manage_done":"room_manage",this._hass),h=u("room_create_or_add_scene",this._hass),p=!r||!r.count&&!r.admin;return y`
+        <scenic-zha-light-bar ${ne(this._bindHeadBar)}></scenic-zha-light-bar>
+        <section ?hidden=${p}>
+          <div class="head">
+            <h2>${u("room_scenes",this._hass)}</h2>
+            <span class="slot">
+              <span class="snav-slot" ${ne(this._bindScenesNavSlot)}></span>
+              ${n?y`<button
+                    type="button"
+                    class=${s?"pen done":"pen"}
+                    title=${d}
+                    aria-label=${d}
+                    @click=${this._onPenClick}
+                  >
+                    ${s?d:y`<ha-icon icon="mdi:pencil"></ha-icon>`}
+                  </button>`:x}
+            </span>
+          </div>
+          ${r?r.grid:x}
+          ${n?y`<div class="scene-actions" ?hidden=${!!t.embedded&&!s}>
+                <button type="button" class="sc-gal" @click=${this._openGallery}>
+                  <span class="trio">
+                    ${Jn.map(m=>y`<span class="disc" style=${j({background:m})}></span>`)}
+                  </span>
+                  <span>${u("room_scene_gallery",this._hass)}</span>
+                </button>
+                <button
+                  type="button"
+                  class="sc-add"
+                  title=${h}
+                  aria-label=${h}
+                  @click=${this._openAddScene}
+                >
+                  <ha-icon icon="mdi:plus"></ha-icon>
+                </button>
+              </div>`:x}
+        </section>
+        ${o.length>0?y`<section>
+              <div class="head">
+                <h2>${u("room_lights",this._hass)}</h2>
+                <span class="slot">
+                  <span class="snav-slot" ${ne(this._bindLightsNavSlot)}></span>
+                </span>
+              </div>
+              <div class="strip" ${ne(this._bindLightsRow)}>
+                ${De(o,m=>m.entity_id,m=>{let f=this._lampCfgs.get(m.entity_id)??null;return y`<scenic-zha-light-tile
+                      ${ne(_=>this._applyCardConfig(_,f))}
+                    ></scenic-zha-light-tile>`})}
+              </div>
+            </section>`:x}
+        <section ?hidden=${!l.length}>
+          <div class="head">
+            <h2>${u("room_accessories",this._hass)}</h2>
+            <span class="slot">
+              <span class="snav-slot" ${ne(this._bindAccNavSlot)}></span>
+            </span>
+          </div>
+          <div class="strip" ?managing=${s} ${ne(this._bindAccList)}>
+            ${_t(this._accSortGen,De(l,m=>m.id,m=>{if(m.kind==="switch"){let b=m.sw;return y`<button
+                      type="button"
+                      class="sw"
+                      data-id=${b.entity_id}
+                      ?editing=${s}
+                      @click=${()=>{this._managing||this._openSwitch(b)}}
+                    >
+                      <span class="si"><ha-icon icon=${b.kind==="tap_dial"?"mdi:knob":"mdi:light-switch"}></ha-icon></span>
+                      <span class="swn">${b.name}</span>
+                      ${s?Ns(void 0,this._hass):x}
+                    </button>`}let f=m.plug,_=this._getPlugCfg(f);return y`<scenic-zha-light-tile
+                    data-id=${f.entity_id}
+                    ?editing=${s}
+                    tabindex=${s?"0":"-1"}
+                    ${ne(b=>this._applyCardConfig(b,_))}
+                  >${s?Ns(void 0,this._hass):x}</scenic-zha-light-tile>`}))}
+          </div>
+        </section>
+        <section ?hidden=${!a.length}>
+          <div class="head">
+            <h2>${u("room_automations",this._hass)}</h2>
+            <span class="slot"></span>
+          </div>
+          <div class="auto-list" ?managing=${s} ${ne(this._bindAutoList)}>
+            ${_t(this._autoSortGen,De(a,m=>m.id,m=>this._renderAutomationRow(m,s,c)))}
+          </div>
+        </section>
+    `}_openSwitch(e){let t=g=>{let v=Number(g);return v>0?u("room_switch_seconds",this._hass,{n:Number.isInteger(v)?v:Number(v.toFixed(1))}):u("room_switch_immediately",this._hass)},n="font-size: 14px; font-weight: 500; color: var(--secondary-text-color);",s="list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px;",r="width: 28px; height: 28px; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08); outline: 1px solid var(--divider-color); outline-offset: -1px;",o="font-size: 12px; color: var(--secondary-text-color);",l=e.kind==="bound_switch_sync",a=e.kind==="detached_switch",c=a&&Array.isArray(e.lights)&&e.lights.length?e.lights.join(", "):"",d=Array.isArray(e.sync)?e.sync:[],h=[],p=(g,v="")=>v?w("div",{style:"display: flex; flex-direction: column; gap: 2px; min-width: 0;"},w("span",{textContent:g}),w("span",{textContent:v,style:o})):w("span",{textContent:g});if(!l){let g=w("div",{textContent:u(e.kind==="tap_dial"?"room_switch_buttons":a?"room_switch_toggles":"room_switch_steps_through",this._hass),style:n}),v=w("ol",{style:s}),E=e.scenes??[];if(a&&!E.length){let C=w("span",{style:r}),$=F("mdi:lightbulb-outline");$.style.cssText="color: var(--secondary-text-color); --mdc-icon-size: 16px;",C.append($),v.append(w("li",{style:"display: flex; align-items: center; gap: 12px; font-size: 14px;"},C,p(u("room_switch_last_state",this._hass),c)))}E.forEach((C,$)=>{let A=w("span",{style:"width: 28px; height: 28px; border-radius: 8px; flex: none; overflow: hidden; outline: 1px solid var(--divider-color); outline-offset: -1px;"}),z=u("room_switch_empty",this._hass);if(C&&"kind"in C&&C.kind==="off"){A.style.cssText+=" display: flex; align-items: center; justify-content: center; background: rgba(var(--rgb-primary-text-color, 33, 33, 33), 0.08);";let T=F("mdi:power");T.style.cssText="color: var(--secondary-text-color); --mdc-icon-size: 16px;",A.append(T),z=C.name}else{let T=C&&C.zone_id?S.data?.zone_scenes?.[C.zone_id]?.find(D=>D.key===C.key):void 0,O=T?Ce(Te(T),{raw:T.kind==="effect"})["--wash"]:"none";A.style.background=`${O}, var(--card-background-color)`;let H=T?$e(T):null;if(H){let D=w("img",{alt:"",loading:"lazy",decoding:"async",src:H,style:"width: 100%; height: 100%; object-fit: cover; display: block;"});D.addEventListener("error",()=>D.remove()),A.append(D)}C&&"off"in C&&C.off?z=u("room_switch_off_target",this._hass,{name:C.name,off:C.off}):z=C?.name||u("room_switch_empty",this._hass)}v.append(w("li",{style:"display: flex; align-items: center; gap: 12px; font-size: 14px;"},...a?[]:[w("span",{textContent:String($+1),style:"width: 20px; color: var(--secondary-text-color);"})],A,p(z,a?c:"")))}),h.push(g,v)}let m=null;if(d.length){h.push(w("div",{textContent:u("room_switch_state_sync",this._hass),style:`${h.length?"margin-top: 16px; ":""}${n}`}));let g=w("ol",{style:s});for(let v of d){let E=w("span",{style:r}),C=F("mdi:sync");C.style.cssText="color: var(--secondary-text-color); --mdc-icon-size: 16px;",E.append(C);let $=Number(v.delay),A=$>0?u("room_switch_polls_after",this._hass,{delay:t($)}):u("room_switch_polls_immediately",this._hass),z=!l&&v.name&&v.name!==e.name?`${v.name} · ${A}`:A,T=Array.isArray(v.lights)&&v.lights.length?v.lights.join(", "):u("room_switch_bound_lights",this._hass),O=w("div",{style:"flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;"},w("span",{textContent:T}),w("span",{textContent:z,style:o})),H=[E,O],D=v.config_id;if(this._hass?.user?.is_admin&&!l&&D){let k=u("room_switch_edit_sync",this._hass),R=w("button",{type:"button",title:k,ariaLabel:k,style:"background: none; border: 0; padding: 6px; cursor: pointer; color: var(--secondary-text-color); border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;",onclick:()=>{m?.close(),fn("automation",D)}},F("mdi:pencil-outline"));R.setAttribute("aria-label",k),H.push(R)}g.append(w("li",{style:"display: flex; align-items: center; gap: 12px; font-size: 14px;"},...H))}h.push(g)}let f=w("div",{style:"padding: 8px 24px"},...h),_=e.config_id,b=gn([this._hass?.user?.is_admin&&_?Xr(u("routine_edit_ha",this._hass),()=>{m?.close(),fn("automation",_)}):null,Ke(u("common_close",this._hass),()=>m?.close())]);m=Le({title:e.name,body:f,footer:b}),this._trackSheet(m)}_openRoutine(e){if(!this._zone)return;let t=document.createElement("scenic-zha-routine");t.setConfig({type:"custom:scenic-zha-routine",entity_id:e,zone_id:String(this._zone.zone_id),sheet:!0}),this._hass&&(t.hass=this._hass);let n=this._hass?.states?.[e]?.attributes?.friendly_name||e,s=Le({title:"",label:n,body:t});this._trackSheet(s),t.addEventListener("scenic-zha-close",()=>s.close()),Ze.add(t),s.addEventListener("close",()=>Ze.delete(t))}};var Bi=class extends ue{static properties={_setup:{state:!0},_order:{state:!0},_houses:{state:!0},_editing:{state:!0},_cur:{state:!0},_two:{state:!0},_noteKind:{state:!0},_sortGen:{state:!0}};static styles=[L`
       :host { display: block; }
       [hidden] { display: none !important; }
       .note { padding: 16px; color: var(--secondary-text-color); }
@@ -10399,689 +2051,59 @@
       .two .col { max-width: 648px; padding-top: 24px; --scenic-zha-pad: 24px; }
       .house { display: grid; gap: 8px; margin-bottom: 0; }
       .rooms { display: grid; grid-template-columns: 1fr; gap: 8px; }
-    `,
-      TACTILE_CSS,
-      BADGE_BASE_CSS,
-      FOCUS_CSS,
-      EDIT_ROW_CSS,
-      HEAD_PEN_CSS,
-      i`
+    `,ae,ks,zt,Ts,fi,L`
       .head { display: flex; align-items: center; gap: 6px; margin: 24px 0 10px; min-height: 28px; }
       .left > .head:first-child { margin-top: 0; }
       h2 { flex: 1; margin: 0; font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.08em;
            text-transform: uppercase; color: var(--secondary-text-color); }
-    `
-    ];
-    _retryTimer;
-    _overviewSorter;
-    _tries;
-    _token;
-    _setup;
-    _built;
-    _shown;
-    _cur;
-    _tiles;
-    _order;
-    _houses;
-    _editing;
-    _detail;
-    _two;
-    _ro;
-    _roomsAreasRef;
-    _roomsStateTracker;
-    _roomsWatchIds;
-    _overviewScroll;
-    _scrollTarget;
-    _swipe;
-    _el;
-    constructor() {
-      super();
-      this._retryTimer = null;
-      this._overviewSorter = null;
-      this._tries = 0;
-      this._token = null;
-      this._setup = null;
-      this._built = null;
-      this._shown = void 0;
-      this._cur = null;
-      this._tiles = [];
-      this._order = [];
-      this._houses = 0;
-      this._editing = false;
-      this._detail = null;
-      this._two = void 0;
-      this._ro = null;
-      this._roomsAreasRef = null;
-      this._roomsStateTracker = { _seen: null };
-      this._roomsWatchIds = null;
-      this._overviewScroll = null;
-      this._scrollTarget = null;
-      this._swipe = null;
-      this._el = null;
-    }
-    _resetState() {
-      if (this._retryTimer != null) clearTimeout(this._retryTimer);
-      this._retryTimer = null;
-      this._overviewSorter?.destroy();
-      this._overviewSorter = null;
-      this._tries = 0;
-      this._token = null;
-      this._setup = null;
-      this._built = null;
-      this._shown = void 0;
-      this._cur = null;
-      this._tiles = [];
-      this._order = [];
-      this._houses = 0;
-      this._editing = false;
-      this._detail = null;
-      this._roomsAreasRef = null;
-      this._roomsStateTracker = { _seen: null };
-      this._roomsWatchIds = null;
-      this._overviewScroll = null;
-      this._scrollTarget = null;
-      this._swipe = null;
-    }
-    setConfig(config) {
-      super.setConfig(config);
-      if (this._el) {
-        this._resetState();
-        if (this._hass) void this._load();
-      }
-    }
-    shouldUpdate() {
-      return !this.hasUpdated;
-    }
-    render() {
-      return b2`<div class="note" hidden></div><div class="app" hidden><div class="left"></div><div class="right"><div class="col"></div></div></div>`;
-    }
-    firstUpdated(_changed) {
-      const $2 = (sel) => this.renderRoot.querySelector(sel);
-      const el = {
-        note: $2(".note"),
-        app: $2(".app"),
-        left: $2(".left"),
-        right: $2(".right"),
-        col: $2(".col")
-      };
-      this._el = el;
-      el.app.addEventListener("scenic-zha-open", (ev) => {
-        ev.preventDefault();
-        const detail = ev.detail;
-        if (detail?.id != null) this._open(String(detail.id));
-      });
-      el.col.addEventListener("scenic-zha-back", (ev) => {
-        ev.stopPropagation();
-        this._back();
-      });
-      el.right.addEventListener("touchstart", this._swipeStart, { passive: true });
-      el.right.addEventListener("touchend", this._swipeEnd, { passive: true });
-      el.right.addEventListener("touchcancel", () => {
-        this._swipe = null;
-      }, { passive: true });
-      if (this._hass && this._config) void this._load();
-    }
-    _onHass(hass, prev) {
-      if (!prev && hass && this._config && this._el) void this._load();
-      for (const child of [...this._tiles || [], this._detail]) {
-        if (child) child.hass = hass;
-      }
-      if (hass) {
-        for (const picker of openPickers) picker.setHass(hass);
-        for (const routine of openRoutineSheets) routine.hass = hass;
-      }
-      this._maybeCheckRooms(hass);
-      if (prev && hass && (hass.language !== prev.language || hass.locale?.language !== prev.locale?.language) && this._el) {
-        if (this._setup) {
-          if (!(this._setup.zones || []).length) this._build();
-          this._renderOverview();
-        } else if (!this._el.note.hidden) {
-          const starting = hass.config?.state !== "RUNNING";
-          this._note(
-            t3(starting ? "app_starting" : "app_not_set_up", hass),
-            starting ? [] : [[t3("app_open_integration", hass), "/config/integrations/integration/scenic_zha"]]
-          );
-        }
-      }
-    }
-    _maybeCheckRooms(hass) {
-      if (hass) setRoomsHass(hass);
-      watchRoomEntities(
-        this,
-        hass,
-        () => [...new Set((lastSetup?.zones ?? []).flatMap((z2) => [
-          z2.light_entity_id,
-          ...(z2.lamps ?? []).map((l4) => l4.entity_id),
-          ...(z2.plugs ?? []).map((p4) => p4.entity_id)
-        ]).filter(Boolean))],
-        Boolean(lastSetup)
-      );
-    }
-    _editEsc = (ev) => {
-      if (ev.key === "Escape" && this._editing && !openSheets.size) {
-        const hadFocus = Boolean(this._el?.left?.contains(this.shadowRoot?.activeElement ?? null));
-        this._editing = false;
-        this._renderOverview();
-        if (hadFocus) this._el?.left.querySelector(".head .pen")?.focus();
-      }
-    };
-    connectedCallback() {
-      super.connectedCallback();
-      this._ro?.disconnect();
-      this._ro = new ResizeObserver(() => {
-        const two = this.clientWidth >= 870;
-        if (two === this._two) return;
-        this._two = two;
-        this._show();
-      });
-      this._ro.observe(this);
-      window.addEventListener("popstate", this._pop);
-      window.addEventListener("keydown", this._editEsc);
-      if (!this._el || !this._hass || !this._config) return;
-      if (this._setup) watchShared(this._hass, this);
-      else if (!this._token) void this._load();
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      if (this._retryTimer != null) clearTimeout(this._retryTimer);
-      this._retryTimer = null;
-      this._token = null;
-      this._overviewSorter?.destroy();
-      this._overviewSorter = null;
-      closeAllSheets();
-      unwatchShared(this);
-      this._ro?.disconnect();
-      window.removeEventListener("popstate", this._pop);
-      window.removeEventListener("keydown", this._editEsc);
-    }
-    _note(text = "", links = []) {
-      if (!this._el) return;
-      const nodes = [];
-      if (text) nodes.push(mk("div", { textContent: text }));
-      if (links.length) {
-        nodes.push(mk("div", { className: "note-links" }, ...links.map(([label, path]) => {
-          const a3 = mk("a", { href: path, textContent: label });
-          a3.addEventListener("click", (ev) => {
-            ev.preventDefault();
-            navigateHa(path);
-          });
-          return a3;
-        })));
-      }
-      this._el.note.replaceChildren(...nodes);
-      this._el.note.hidden = !text;
-      this._el.app.hidden = Boolean(text);
-    }
-    _load() {
-      return retryLoad(this, (setup) => {
-        if (!setup) return false;
-        this._setup = setup;
-        this._built = null;
-        this._roomsWatchIds = null;
-        this._roomsStateTracker = { _seen: null };
-        if (this.isConnected !== false && this._hass) watchShared(this._hass, this);
-        this._build();
-        return true;
-      }, () => {
-        const starting = this._hass?.config?.state !== "RUNNING";
-        this._note(
-          t3(starting ? "app_starting" : "app_not_set_up", this._hass),
-          starting ? [] : [[t3("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"]]
-        );
-      });
-    }
-    // Rooms are found automatically: when they change, checkRooms loads a fresh setup.
-    _sharedChanged() {
-      if (!this._setup) return;
-      if (lastSetup && lastSetup !== this._setup) {
-        this._setup = lastSetup;
-        this._built = null;
-        this._roomsWatchIds = null;
-        this._roomsStateTracker = { _seen: null };
-      } else if (!shared.data) return;
-      this._build();
-      for (const tile of this._tiles || []) tile.refreshShared?.();
-    }
-    _build() {
-      if (!this._setup) return;
-      const zones = this._setup.zones || [];
-      this._note(
-        zones.length ? "" : t3("app_no_rooms", this._hass),
-        zones.length ? [] : [
-          [t3("app_configure_zha_groups", this._hass), "/config/zha/groups"],
-          [t3("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"]
-        ]
-      );
-      const rooms = applyEntityOrder(defaultRoomOrder(zones), shared.data?.room_order, (z2) => String(z2.zone_id));
-      const houses = zones.filter((z2) => z2.umbrella);
-      const ordered = [...houses, ...rooms];
-      if (this._cur && !ordered.some((z2) => String(z2.zone_id) === this._cur.id)) this._cur = null;
-      const key = ordered.map((z2) => z2.zone_id).join();
-      if (key === this._built) return;
-      this._built = key;
-      const counts = areaCounts(zones);
-      this._tiles = ordered.map((zone) => {
-        const tile = document.createElement("scenic-zha-room-tile");
-        tile.toggleAttribute("house", Boolean(zone.umbrella));
-        tile.setConfig(zoneHead(zone, zoneDisplay(zone, counts), zones));
-        if (this._hass) tile.hass = this._hass;
-        return tile;
-      });
-      this._order = ordered;
-      this._renderOverview(houses.length);
-      this._show();
-    }
-    _isAdmin() {
-      return Boolean(this._hass?.user?.is_admin);
-    }
-    // Whole House first, then the Rooms heading (an admin gets inline Edit/Done) and the
-    // rooms; every tile is one full-width row. Edit swaps in flat grip tiles so rooms
-    // drag by their handle.
-    _renderOverview(houseCount = this._houses) {
-      if (!this._el) return;
-      const leftEl = this._el.left;
-      this._houses = houseCount;
-      const admin = this._isAdmin();
-      const editing = admin && this._editing;
-      let tiles = this._tiles;
-      if (editing) {
-        tiles = this._tiles.map((tile, i7) => {
-          const cfg = tile._config;
-          return makeEditRow({
-            id: this._order[i7].zone_id,
-            icon: cfg?.icon || "mdi:lightbulb-group",
-            name: cfg?.name || "",
-            handleTitle: t3("room_drag_to_reorder", this._hass),
-            lang: this._hass,
-            withHandle: i7 >= houseCount,
-            focusable: i7 >= houseCount
-          });
-        });
-      }
-      this._overviewSorter?.destroy();
-      this._overviewSorter = null;
-      const rooms = mk("div", { className: "rooms" }, ...tiles.slice(houseCount));
-      if (editing) {
-        this._overviewSorter = sortable(rooms, () => [...rooms.children], () => this._editing, (ids) => {
-          if (!this._hass) return;
-          const order = [...this._order.slice(0, houseCount).map((z2) => String(z2.zone_id)), ...ids];
-          changeShared(this._hass, { type: "set_room_order", order }, (data) => {
-            data.room_order = order;
-          });
-        }, { handle: ".handle" });
-        this._overviewSorter.sync();
-      }
-      const head = mk("div", { className: "head" }, mk("h2", { textContent: t3("app_rooms", this._hass) }));
-      if (admin) {
-        const penBtn = makeEditPenButton(editing, {
-          editLabel: t3("app_edit_order", this._hass),
-          doneLabel: t3("app_done_editing_order", this._hass),
-          lang: this._hass
-        });
-        penBtn.addEventListener("click", () => {
-          const hadFocus = this.shadowRoot?.activeElement === penBtn;
-          this._toggleEdit();
-          if (hadFocus) leftEl.querySelector(".head .pen")?.focus();
-        });
-        head.append(penBtn);
-      }
-      keepFocus(this, editing, ".left > .rooms", () => {
-        leftEl.replaceChildren(
-          ...houseCount ? [mk("div", { className: "house" }, ...tiles.slice(0, houseCount))] : [],
-          head,
-          rooms
-        );
-        return rooms;
-      });
-    }
-    _toggleEdit() {
-      this._editing = !this._editing;
-      this._renderOverview();
-    }
-    // What the right pane (or the phone's full screen) shows: the opened
-    // page, or on desktop the first room until another is picked.
-    _current() {
-      const first = this._order?.[0];
-      return this._cur || (this._two && first ? { kind: "room", id: String(first.zone_id) } : null);
-    }
-    // The open room's tile gets the outline, on desktop.
-    _mark() {
-      const cur = this._two && this._current();
-      for (const tile of this._tiles) {
-        const cfg = tile._config;
-        tile.toggleAttribute("sel", Boolean(cur && cur.id === cfg?.zone_id));
-      }
-    }
-    _show() {
-      if (!this._setup || !this._el) return;
-      const { app, left, right, col } = this._el;
-      const cur = this._current();
-      app.classList.toggle("two", Boolean(this._two));
-      left.hidden = !this._two && Boolean(this._cur);
-      right.hidden = !this._two && !this._cur;
-      this._mark();
-      const key = cur ? `room:${cur.id}:${Boolean(this._two)}` : null;
-      if (key === this._shown) return;
-      this._shown = key;
-      this._detail = null;
-      col.replaceChildren();
-      right.scrollTop = 0;
-      if (cur) {
-        const page = document.createElement("scenic-zha-room");
-        const roomCfg = {
-          type: "custom:scenic-zha-room",
-          zone_id: cur.id,
-          back: !this._two
-        };
-        page.setConfig(roomCfg);
-        if (this._hass) page.hass = this._hass;
-        col.append(page);
-        this._detail = page;
-        if (!this._two) {
-          const scroller = this._scrollTarget || scrollingAncestor(right);
-          if (scroller) scroller.scrollTop = 0;
-        }
-      } else if (!this._two && this._overviewScroll != null) {
-        const top = this._overviewScroll;
-        const scroller = this._scrollTarget || scrollingAncestor(left);
-        this._overviewScroll = null;
-        const restore = () => {
-          if (scroller) scroller.scrollTop = top;
-        };
-        restore();
-        if (typeof requestAnimationFrame === "function") requestAnimationFrame(restore);
-      }
-    }
-    // On a phone the room page gets its own history entry, so the system back gesture returns to the overview.
-    _open(id) {
-      if (!this._two && this._el) {
-        const prevState = history.state && typeof history.state === "object" ? history.state : {};
-        const nextState = {
-          ...prevState,
-          scenicZha: true,
-          room: String(id)
-        };
-        if (!this._cur) {
-          const scroller = scrollingAncestor(this._el.left);
-          this._scrollTarget = scroller;
-          this._overviewScroll = scroller ? scroller.scrollTop : window.scrollY || 0;
-          history.pushState(nextState, "");
-        } else {
-          history.replaceState(nextState, "");
-        }
-      }
-      this._cur = { kind: "room", id: String(id) };
-      this._show();
-    }
-    _back() {
-      const st = history.state;
-      if (!this._two && st?.scenicZha) {
-        history.back();
-        return;
-      }
-      this._cur = null;
-      this._show();
-    }
-    // A one-finger swipe to the right presses the page's visible back arrow. It
-    // starts only on plain page or a strip scrolled to its start (light tiles
-    // included: their brightness drag is up and down only), not on Manage
-    // strips, sliders, drag handles, form fields or open sheets.
-    _swipeStart = (ev) => {
-      const skip = ".strip[managing], input, textarea, select, ha-textfield, ha-select, .handle";
-      this._swipe = null;
-      if (ev.touches.length !== 1 || this._editing || document.querySelector("scenic-zha-sheet")) return;
-      const path = ev.composedPath();
-      if (path.some((n5) => Boolean(n5?.matches?.(skip)))) return;
-      const strip = path.find((n5) => Boolean(n5?.matches?.(".strip")));
-      if (strip && strip.scrollLeft > 0) return;
-      const t6 = ev.touches[0];
-      this._swipe = { x: t6.clientX, y: t6.clientY, t: ev.timeStamp };
-    };
-    _swipeEnd = (ev) => {
-      const s4 = this._swipe;
-      this._swipe = null;
-      const t6 = ev.changedTouches[0];
-      if (!s4 || !t6 || ev.touches.length || !this._el) return;
-      const dx = t6.clientX - s4.x;
-      if (dx < 72 || Math.abs(t6.clientY - s4.y) > dx / 2 || ev.timeStamp - s4.t > 600) return;
-      const find = (root) => {
-        for (const node of root.querySelectorAll("*")) {
-          const hit = node.matches(".back") && node.getClientRects().length ? node : node.shadowRoot ? find(node.shadowRoot) : null;
-          if (hit) return hit;
-        }
-        return null;
-      };
-      find(this._el.col)?.click();
-    };
-    // Handle Room -> Overview back navigation and close open sheets.
-    _pop = () => {
-      closeAllSheets();
-      const st = history.state;
-      if (st?.scenicZha) {
-        if (st.room != null && (!this._cur || this._cur.kind !== "room" || this._cur.id !== String(st.room))) {
-          this._cur = { kind: "room", id: String(st.room) };
-          this._show();
-        }
-        return;
-      }
-      if (!this._cur) return;
-      this._cur = null;
-      this._show();
-    };
-  };
-  var ScenicZhaLightCard = class extends ScenicZhaCard {
-    static styles = i`:host { display: block; }`;
-    _retryTimer;
-    _inner;
-    _token;
-    _tries;
-    constructor() {
-      super();
-      this._retryTimer = null;
-      this._inner = null;
-      this._token = null;
-      this._tries = 0;
-    }
-    _validate(config) {
-      const cfg = config;
-      if (!cfg?.zone_id && !cfg?.entity) {
-        throw new Error(t3("app_card_choose_error", this._hass));
-      }
-    }
-    setConfig(config) {
-      this._validate(config);
-      if (this._retryTimer != null) clearTimeout(this._retryTimer);
-      this._retryTimer = null;
-      this._config = config;
-      this._inner = null;
-      this._token = null;
-      this._tries = 0;
-      this._seen = null;
-      this._watchIds = null;
-      void this._build();
-      this.requestUpdate();
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      if (this._retryTimer != null) clearTimeout(this._retryTimer);
-      this._retryTimer = null;
-      this._token = null;
-    }
-    _onHass(hass, _prev) {
-      if (this._inner) this._inner.hass = hass;
-      else if (!this._token) void this._build();
-    }
-    getCardSize() {
-      return 6;
-    }
-    shouldUpdate() {
-      return !this.hasUpdated;
-    }
-    render() {
-      return b2`<slot></slot>`;
-    }
-    _build() {
-      return retryLoad(this, (setup) => {
-        const zone = setup && this._config ? findZone(setup, this._config) : null;
-        if (!zone) return false;
-        const inner = document.createElement("scenic-zha-room");
-        const roomCfg = { type: "custom:scenic-zha-room", zone_id: String(zone.zone_id), embedded: true };
-        inner.setConfig(roomCfg);
-        inner.hass = this._hass;
-        this._inner = inner;
-        this.replaceChildren(inner);
-        return true;
-      }, (setup) => {
-        this.replaceChildren(mk("ha-card", {
-          style: "padding: 16px;",
-          textContent: t3(setup ? "app_room_not_found" : "app_not_set_up", this._hass)
-        }));
-      });
-    }
-    static async getStubConfig(hass) {
-      const setup = lastSetup || (hass ? await loadSetup(hass).catch(() => null) : null);
-      if (setup?.zones?.length) {
-        const zone = setup.zones.find((z2) => !z2.umbrella) || setup.zones[0];
-        return { zone_id: String(zone.zone_id) };
-      }
-      const light = Object.keys(hass?.states || {}).find((id) => id.startsWith("light."));
-      return { entity: light || "" };
-    }
-    static getConfigElement() {
-      return document.createElement("scenic-zha-light-card-editor");
-    }
-  };
-  var ScenicZhaLightCardEditor = class extends i4 {
-    static properties = {
-      _config: { state: true },
-      _zones: { state: true }
-    };
-    _hass;
-    _zonesLoaded;
-    _loadingZones;
-    _zoneRetryTimer;
-    _zoneLoadTries;
-    _refreshedOnce;
-    _schemaKey;
-    _cachedSchema;
-    _dataKey;
-    _cachedData;
-    constructor() {
-      super();
-      this._config = null;
-      this._zones = null;
-      this._hass = null;
-      this._zonesLoaded = false;
-      this._loadingZones = false;
-      this._zoneRetryTimer = null;
-      this._zoneLoadTries = 0;
-      this._refreshedOnce = false;
-      this._schemaKey = null;
-      this._cachedSchema = [];
-      this._dataKey = null;
-      this._cachedData = {};
-    }
-    setConfig(config) {
-      this._config = config;
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      if (this._zoneRetryTimer != null) clearTimeout(this._zoneRetryTimer);
-      this._zoneRetryTimer = null;
-    }
-    get hass() {
-      return this._hass;
-    }
-    set hass(hass) {
-      const prev = this._hass;
-      this._hass = hass;
-      if (hass && !this._zonesLoaded && !this._loadingZones && !this._zoneRetryTimer && this._zoneLoadTries < 3) {
-        void this._loadZones();
-      }
-      this.requestUpdate("hass", prev);
-    }
-    async _loadZones() {
-      if (!this._hass || this._loadingZones) return;
-      this._loadingZones = true;
-      const force = !this._refreshedOnce;
-      this._refreshedOnce = true;
-      try {
-        const setup = await loadSetup(this._hass, force);
-        this._zones = setup?.zones || [];
-        this._zonesLoaded = true;
-        this._zoneLoadTries = 0;
-      } catch {
-        this._zonesLoaded = false;
-        this._zoneLoadTries = (this._zoneLoadTries || 0) + 1;
-        if (this._zoneLoadTries < 3) {
-          this._zoneRetryTimer = setTimeout(() => {
-            this._zoneRetryTimer = null;
-            if (this.isConnected && !this._zonesLoaded && !this._loadingZones) void this._loadZones();
-          }, CARD_RETRY_S * 1e3);
-        }
-      } finally {
-        this._loadingZones = false;
-      }
-    }
-    _schema() {
-      if (this._zones?.length) {
-        const counts = areaCounts(this._zones);
-        const options = this._zones.map((z2) => ({
-          value: String(z2.zone_id),
-          label: zoneDisplay(z2, counts).name
-        }));
-        return [{
-          name: "zone_id",
-          selector: { select: { mode: "dropdown", options } }
-        }];
-      }
-      return [{
-        name: "entity",
-        selector: { entity: { filter: { domain: "light" } } }
-      }];
-    }
-    _formData() {
-      if (!this._config) return {};
-      if (this._zones?.length) {
-        const matched = findZone({ add_dashboard: false, zones: this._zones }, this._config);
-        return { zone_id: matched ? String(matched.zone_id) : this._config.zone_id ?? "" };
-      }
-      return { entity: this._config.entity ?? "" };
-    }
-    _computeLabel = (field) => {
-      const labels = {
-        zone_id: t3("app_card_editor_room", this._hass),
-        entity: t3("app_card_editor_light", this._hass)
-      };
-      return labels[field.name] || field.name;
-    };
-    _onValueChanged = (ev) => {
-      if (!this._config) return;
-      const detail = ev.detail;
-      const value = detail?.value || {};
-      const { zone_id: _zoneId, entity: _entity, ...rest } = this._config;
-      const config = { ...rest, type: this._config.type };
-      if (value.zone_id) config.zone_id = value.zone_id;
-      else if (value.entity) config.entity = value.entity;
-      this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
-    };
-    willUpdate(_changed) {
-      if (!this._hass || !this._config) return;
-      const schemaKey = this._zones?.length ? `zones:${this._zones.map((z2) => z2.zone_id).join(",")}` : "entity";
-      if (this._schemaKey !== schemaKey) {
-        this._schemaKey = schemaKey;
-        this._cachedSchema = this._schema();
-      }
-      const data = this._formData();
-      const dataKey = JSON.stringify(data);
-      if (this._dataKey !== dataKey) {
-        this._dataKey = dataKey;
-        this._cachedData = data;
-      }
-    }
-    render() {
-      if (!this._hass || !this._config) return A;
-      return b2`
+    `];_retryTimer;_overviewSorter;_tries;_token;_built;_shown;_ro;_roomsAreasRef;_roomsStateTracker;_roomsWatchIds;_overviewScroll;_scrollTarget;_swipe;_left;_right;_roomsListEl;_roomTileCfgs;_detailCfgKey;_detailCfg;_appliedCfg;_pendingFocusPen;_pendingFocusRoomId;constructor(){super(),this._setup=null,this._order=[],this._houses=0,this._editing=!1,this._cur=null,this._two=void 0,this._noteKind=null,this._sortGen=0,this._retryTimer=null,this._overviewSorter=null,this._tries=0,this._token=null,this._built=null,this._shown=void 0,this._ro=null,this._roomsAreasRef=null,this._roomsStateTracker={_seen:null},this._roomsWatchIds=null,this._overviewScroll=null,this._scrollTarget=null,this._swipe=null,this._left=null,this._right=null,this._roomsListEl=null,this._roomTileCfgs=new Map,this._detailCfgKey=null,this._detailCfg=null,this._appliedCfg=new WeakMap,this._pendingFocusPen=!1,this._pendingFocusRoomId=null}_resetState(){this._retryTimer!=null&&clearTimeout(this._retryTimer),this._retryTimer=null,this._overviewSorter?.destroy(),this._overviewSorter=null,this._roomsListEl=null,this._tries=0,this._token=null,this._setup=null,this._built=null,this._shown=void 0,this._cur=null,this._order=[],this._houses=0,this._editing=!1,this._noteKind=null,this._roomTileCfgs.clear(),this._detailCfgKey=null,this._detailCfg=null,this._appliedCfg=new WeakMap,this._pendingFocusPen=!1,this._pendingFocusRoomId=null,this._roomsAreasRef=null,this._roomsStateTracker={_seen:null},this._roomsWatchIds=null,this._overviewScroll=null,this._scrollTarget=null,this._swipe=null}setConfig(e){super.setConfig(e),this.hasUpdated&&(this._resetState(),this._hass&&this._load())}firstUpdated(e){let t=this.renderRoot.querySelector(".app"),n=this.renderRoot.querySelector(".col");this._left=this.renderRoot.querySelector(".left"),this._right=this.renderRoot.querySelector(".right"),t?.addEventListener("scenic-zha-open",s=>{s.preventDefault();let r=s.detail;r?.id!=null&&this._open(String(r.id))}),n?.addEventListener("scenic-zha-back",s=>{s.stopPropagation(),this._back()}),this._right?.addEventListener("touchstart",this._swipeStart,{passive:!0}),this._right?.addEventListener("touchend",this._swipeEnd,{passive:!0}),this._right?.addEventListener("touchcancel",()=>{this._swipe=null},{passive:!0}),this._hass&&this._config&&this._load()}updated(e){if(this._overviewSorter?.sync(),this._pendingFocusPen&&(this._pendingFocusPen=!1,this._left?.querySelector(".head .pen")?.focus()),this._pendingFocusRoomId&&this._roomsListEl){let t=this._pendingFocusRoomId;this._pendingFocusRoomId=null,[...this._roomsListEl.children].find(s=>s.dataset?.id===t)?.focus()}if(this._setup){let t=this._current(),n=t?`room:${t.id}:${!!this._two}`:null;if(n!==this._shown){if(this._shown=n,this._right&&(this._right.scrollTop=0),t){if(!this._two){let s=this._scrollTarget||di(this._right);s&&(s.scrollTop=0)}}else if(!this._two&&this._overviewScroll!=null){let s=this._overviewScroll,r=this._scrollTarget||di(this._left);this._overviewScroll=null;let o=()=>{r&&(r.scrollTop=s)};o(),typeof requestAnimationFrame=="function"&&requestAnimationFrame(o)}}}}_onHass(e,t){!t&&e&&this._config&&this.hasUpdated&&this._load();for(let s of this.renderRoot?.querySelectorAll("scenic-zha-room-tile")??[])s.hass=e;let n=this.renderRoot?.querySelector("scenic-zha-room");if(n&&(n.hass=e),e){for(let s of Ie)s.setHass(e);for(let s of Ze)s.hass=e}this._maybeCheckRooms(e),t&&e&&(e.language!==t.language||e.locale?.language!==t.locale?.language)&&this.requestUpdate()}_maybeCheckRooms(e){e&&ai(e),Is(this,e,()=>[...new Set((I?.zones??[]).flatMap(t=>[t.light_entity_id,...(t.lamps??[]).map(n=>n.entity_id),...(t.plugs??[]).map(n=>n.entity_id)]).filter(Boolean))],!!I)}_editEsc=e=>{if(e.key==="Escape"&&this._editing&&!Re.size){let t=!!this._left?.contains(this.shadowRoot?.activeElement??null);this._editing=!1,t&&(this._pendingFocusPen=!0)}};connectedCallback(){super.connectedCallback(),this._ro?.disconnect(),this._ro=new ResizeObserver(()=>{let e=this.clientWidth>=870;e!==this._two&&(this._two=e)}),this._ro.observe(this),window.addEventListener("popstate",this._pop),window.addEventListener("keydown",this._editEsc),!(!this.hasUpdated||!this._hass||!this._config)&&(this._setup?_e(this._hass,this):this._token||this._load())}disconnectedCallback(){super.disconnectedCallback(),this._retryTimer!=null&&clearTimeout(this._retryTimer),this._retryTimer=null,this._token=null,this._overviewSorter?.destroy(),this._overviewSorter=null,this._roomsListEl=null,Ss(),Xe(this),this._ro?.disconnect(),window.removeEventListener("popstate",this._pop),window.removeEventListener("keydown",this._editEsc)}_load(){return ri(this,e=>e?(this._setup=e,this._built=null,this._roomsWatchIds=null,this._roomsStateTracker={_seen:null},this.isConnected!==!1&&this._hass&&_e(this._hass,this),this._build(),!0):!1,()=>{this._noteKind=this._hass?.config?.state!=="RUNNING"?"starting":"not_set_up"})}_sharedChanged(){if(this._setup&&!this._overviewSorter?.isDragging()){if(I&&I!==this._setup)this._setup=I,this._built=null,this._roomsWatchIds=null,this._roomsStateTracker={_seen:null};else if(!S.data)return;this._build();for(let e of this.renderRoot?.querySelectorAll("scenic-zha-room-tile")??[])e.refreshShared?.()}}_build(){if(!this._setup)return;let e=this._setup.zones||[];this._noteKind=e.length?null:"no_rooms";let t=Bt(Fr(e),S.data?.room_order,l=>String(l.zone_id)),n=e.filter(l=>l.umbrella),s=[...n,...t];this._cur&&!s.some(l=>String(l.zone_id)===this._cur.id)&&(this._cur=null);let r=s.map(l=>l.zone_id).join();if(r===this._built)return;this._built=r;let o=Pt(e);this._roomTileCfgs.clear();for(let l of s){let a=String(l.zone_id);this._roomTileCfgs.set(a,si(l,ht(l,o),e))}this._appliedCfg=new WeakMap,this._order=s,this._houses=n.length}_isAdmin(){return!!this._hass?.user?.is_admin}_applyCardConfig(e,t){if(!e||!t)return;let n=e;this._appliedCfg.get(n)!==t&&(this._appliedCfg.set(n,t),n.setConfig(t),this._hass&&(n.hass=this._hass))}_getDetailCfg(e){let t=`${e.id}:${!!this._two}`;if(this._detailCfgKey===t&&this._detailCfg)return this._detailCfg;let n={type:"custom:scenic-zha-room",zone_id:e.id,back:!this._two};return this._detailCfgKey=t,this._detailCfg=n,n}_bindRoomsList=e=>{let t=e??null;t!==this._roomsListEl&&(this._overviewSorter?.destroy(),this._overviewSorter=null,this._roomsListEl=t,t&&(this._overviewSorter=ft(t,()=>[...t.children],()=>!!(this._isAdmin()&&this._editing),n=>{let s=this.shadowRoot?.activeElement,r=this._editing&&s&&t.contains(s)?s.closest?.("[data-id]")?.dataset.id??null:null;if(r&&(this._pendingFocusRoomId=r),this._hass){let o=[...this._order.slice(0,this._houses).map(l=>String(l.zone_id)),...n];Ht(this._hass,{type:"set_room_order",order:o},l=>{l.room_order=o})}this._sortGen+=1},{handle:".handle",onDrop:()=>{this._sortGen+=1}}),this._overviewSorter.sync()))};_onPenClick=e=>{let t=this.shadowRoot?.activeElement===e.currentTarget;this._editing=!this._editing,t&&(this._pendingFocusPen=!0)};_current(){let e=this._order?.[0];return this._cur||(this._two&&e?{kind:"room",id:String(e.zone_id)}:null)}_open(e){if(!this._two){let n={...history.state&&typeof history.state=="object"?history.state:{},scenicZha:!0,room:String(e)};if(this._cur)history.replaceState(n,"");else{let s=di(this._left);this._scrollTarget=s,this._overviewScroll=s?s.scrollTop:window.scrollY||0,history.pushState(n,"")}}this._cur={kind:"room",id:String(e)}}_back(){let e=history.state;if(!this._two&&e?.scenicZha){history.back();return}this._cur=null}_swipeStart=e=>{let t=".strip[managing], input, textarea, select, ha-textfield, ha-select, .handle";if(this._swipe=null,e.touches.length!==1||this._editing||document.querySelector("scenic-zha-sheet"))return;let n=e.composedPath();if(n.some(o=>!!o?.matches?.(t)))return;let s=n.find(o=>!!o?.matches?.(".strip"));if(s&&s.scrollLeft>0)return;let r=e.touches[0];this._swipe={x:r.clientX,y:r.clientY,t:e.timeStamp}};_swipeEnd=e=>{let t=this._swipe;this._swipe=null;let n=e.changedTouches[0],s=this.renderRoot?.querySelector(".col");if(!t||!n||e.touches.length||!s)return;let r=n.clientX-t.x;if(r<72||Math.abs(n.clientY-t.y)>r/2||e.timeStamp-t.t>600)return;let o=l=>{for(let a of l.querySelectorAll("*")){let c=a.matches(".back")&&a.getClientRects().length?a:a.shadowRoot?o(a.shadowRoot):null;if(c)return c}return null};o(s)?.click()};_pop=()=>{Ss();let e=history.state;if(e?.scenicZha){e.room!=null&&(!this._cur||this._cur.kind!=="room"||this._cur.id!==String(e.room))&&(this._cur={kind:"room",id:String(e.room)});return}this._cur&&(this._cur=null)};_renderNote(){let e=this._noteKind;if(!e)return y`<div class="note" hidden></div>`;let t=e==="starting"?u("app_starting",this._hass):e==="not_set_up"?u("app_not_set_up",this._hass):u("app_no_rooms",this._hass),n=e==="starting"?[]:e==="not_set_up"?[[u("app_open_integration",this._hass),"/config/integrations/integration/scenic_zha"]]:[[u("app_configure_zha_groups",this._hass),"/config/zha/groups"],[u("app_open_integration",this._hass),"/config/integrations/integration/scenic_zha"]];return y`
+      <div class="note">
+        <div>${t}</div>
+        ${n.length?y`<div class="note-links">
+              ${n.map(([s,r])=>y`<a
+                  href=${r}
+                  @click=${o=>{o.preventDefault(),xs(r)}}
+                >${s}</a>`)}
+            </div>`:x}
+      </div>
+    `}_renderOverviewTile(e,t,n,s){let r=String(e.zone_id),o=this._roomTileCfgs.get(r)??null;if(t){let l=o;return Os({id:e.zone_id,icon:l?.icon||"mdi:lightbulb-group",name:l?.name||"",handleTitle:u("room_drag_to_reorder",this._hass),lang:this._hass,withHandle:n,focusable:n})}return y`<scenic-zha-room-tile
+      ?house=${!!e.umbrella}
+      ?sel=${!!(s&&s===r)}
+      ${ne(l=>this._applyCardConfig(l,o))}
+    ></scenic-zha-room-tile>`}render(){let e=this._noteKind,t=this._setup,n=this._isAdmin(),s=n&&this._editing,r=t?this._current():null,o=this._two&&r?r.id:null,l=this._order.slice(0,this._houses),a=this._order.slice(this._houses),c=u(s?"app_done_editing_order":"app_edit_order",this._hass);return y`
+      ${this._renderNote()}
+      <div class=${this._two?"app two":"app"} ?hidden=${!!e}>
+        <div class="left" ?hidden=${!this._two&&!!this._cur}>
+          ${t?y`
+                ${l.length?y`<div class="house">
+                      ${De(l,d=>String(d.zone_id),d=>this._renderOverviewTile(d,s,!1,o))}
+                    </div>`:x}
+                <div class="head">
+                  <h2>${u("app_rooms",this._hass)}</h2>
+                  ${n?y`<button
+                        type="button"
+                        class=${s?"pen done":"pen"}
+                        title=${c}
+                        aria-label=${c}
+                        @click=${this._onPenClick}
+                      >
+                        ${s?c:y`<ha-icon icon="mdi:pencil"></ha-icon>`}
+                      </button>`:x}
+                </div>
+                <div class="rooms" ${ne(this._bindRoomsList)}>
+                  ${_t(this._sortGen,De(a,d=>String(d.zone_id),d=>this._renderOverviewTile(d,s,!0,o)))}
+                </div>
+              `:x}
+        </div>
+        <div class="right" ?hidden=${!this._two&&!this._cur}>
+          <div class="col">
+            ${r?_t(`${r.id}:${!!this._two}`,y`<scenic-zha-room
+                    ${ne(d=>this._applyCardConfig(d,this._getDetailCfg(r)))}
+                  ></scenic-zha-room>`):x}
+          </div>
+        </div>
+      </div>
+    `}},zi=class extends ue{static properties={_zoneId:{state:!0},_errorKey:{state:!0}};static styles=L`:host { display: block; }`;_retryTimer;_token;_tries;_roomCfgZoneId;_roomCfg;_appliedCfg;constructor(){super(),this._zoneId=null,this._errorKey=null,this._retryTimer=null,this._token=null,this._tries=0,this._roomCfgZoneId=null,this._roomCfg=null,this._appliedCfg=new WeakMap}_validate(e){let t=e;if(!t?.zone_id&&!t?.entity)throw new Error(u("app_card_choose_error",this._hass))}setConfig(e){this._validate(e),this._retryTimer!=null&&clearTimeout(this._retryTimer),this._retryTimer=null,this._config=e,this._zoneId=null,this._errorKey=null,this._roomCfgZoneId=null,this._roomCfg=null,this._appliedCfg=new WeakMap,this._token=null,this._tries=0,this._seen=null,this._watchIds=null,this._build(),this.requestUpdate()}disconnectedCallback(){super.disconnectedCallback(),this._retryTimer!=null&&clearTimeout(this._retryTimer),this._retryTimer=null,this._token=null}_onHass(e,t){let n=this.renderRoot?.querySelector("scenic-zha-room");n?n.hass=e:!this._token&&!this._zoneId&&this._build()}getCardSize(){return 6}_getRoomCfg(e){if(this._roomCfgZoneId===e&&this._roomCfg)return this._roomCfg;let t={type:"custom:scenic-zha-room",zone_id:e,embedded:!0};return this._roomCfgZoneId=e,this._roomCfg=t,t}_applyRoomConfig=e=>{if(!e||!this._zoneId)return;let t=e,n=this._getRoomCfg(this._zoneId);this._appliedCfg.get(t)!==n&&(this._appliedCfg.set(t,n),t.setConfig(n),this._hass&&(t.hass=this._hass))};render(){return this._zoneId?y`${_t(this._zoneId,y`<scenic-zha-room ${ne(this._applyRoomConfig)}></scenic-zha-room>`)}`:this._errorKey?y`<ha-card style="padding: 16px;">${u(this._errorKey,this._hass)}</ha-card>`:x}_build(){return ri(this,e=>{let t=e&&this._config?ve(e,this._config):null;return t?(this._errorKey=null,this._zoneId=String(t.zone_id),!0):!1},e=>{this._zoneId=null,this._errorKey=e?"app_room_not_found":"app_not_set_up"})}static async getStubConfig(e){let t=I||(e?await Oe(e).catch(()=>null):null);if(t?.zones?.length){let s=t.zones.find(r=>!r.umbrella)||t.zones[0];return{zone_id:String(s.zone_id)}}return{entity:Object.keys(e?.states||{}).find(s=>s.startsWith("light."))||""}}static getConfigElement(){return document.createElement("scenic-zha-light-card-editor")}},Di=class extends G{static properties={_config:{state:!0},_zones:{state:!0}};_hass;_zonesLoaded;_loadingZones;_zoneRetryTimer;_zoneLoadTries;_refreshedOnce;_schemaKey;_cachedSchema;_dataKey;_cachedData;constructor(){super(),this._config=null,this._zones=null,this._hass=null,this._zonesLoaded=!1,this._loadingZones=!1,this._zoneRetryTimer=null,this._zoneLoadTries=0,this._refreshedOnce=!1,this._schemaKey=null,this._cachedSchema=[],this._dataKey=null,this._cachedData={}}setConfig(e){this._config=e}disconnectedCallback(){super.disconnectedCallback(),this._zoneRetryTimer!=null&&clearTimeout(this._zoneRetryTimer),this._zoneRetryTimer=null}get hass(){return this._hass}set hass(e){let t=this._hass;this._hass=e,e&&!this._zonesLoaded&&!this._loadingZones&&!this._zoneRetryTimer&&this._zoneLoadTries<3&&this._loadZones(),this.requestUpdate("hass",t)}async _loadZones(){if(!this._hass||this._loadingZones)return;this._loadingZones=!0;let e=!this._refreshedOnce;this._refreshedOnce=!0;try{let t=await Oe(this._hass,e);this._zones=t?.zones||[],this._zonesLoaded=!0,this._zoneLoadTries=0}catch{this._zonesLoaded=!1,this._zoneLoadTries=(this._zoneLoadTries||0)+1,this._zoneLoadTries<3&&(this._zoneRetryTimer=setTimeout(()=>{this._zoneRetryTimer=null,this.isConnected&&!this._zonesLoaded&&!this._loadingZones&&this._loadZones()},5*1e3))}finally{this._loadingZones=!1}}_schema(){if(this._zones?.length){let e=Pt(this._zones);return[{name:"zone_id",selector:{select:{mode:"dropdown",options:this._zones.map(n=>({value:String(n.zone_id),label:ht(n,e).name}))}}}]}return[{name:"entity",selector:{entity:{filter:{domain:"light"}}}}]}_formData(){if(!this._config)return{};if(this._zones?.length){let e=ve({add_dashboard:!1,zones:this._zones},this._config);return{zone_id:e?String(e.zone_id):this._config.zone_id??""}}return{entity:this._config.entity??""}}_computeLabel=e=>({zone_id:u("app_card_editor_room",this._hass),entity:u("app_card_editor_light",this._hass)})[e.name]||e.name;_onValueChanged=e=>{if(!this._config)return;let n=e.detail?.value||{},{zone_id:s,entity:r,...o}=this._config,l={...o,type:this._config.type};n.zone_id?l.zone_id=n.zone_id:n.entity&&(l.entity=n.entity),this.dispatchEvent(new CustomEvent("config-changed",{detail:{config:l},bubbles:!0,composed:!0}))};willUpdate(e){if(!this._hass||!this._config)return;let t=this._zones?.length?`zones:${this._zones.map(r=>r.zone_id).join(",")}`:"entity";this._schemaKey!==t&&(this._schemaKey=t,this._cachedSchema=this._schema());let n=this._formData(),s=JSON.stringify(n);this._dataKey!==s&&(this._dataKey=s,this._cachedData=n)}render(){return!this._hass||!this._config?x:y`
       <ha-form
         .hass=${this._hass}
         .computeLabel=${this._computeLabel}
@@ -11089,749 +2111,10 @@
         .data=${this._cachedData}
         @value-changed=${this._onValueChanged}
       ></ha-form>
-    `;
-    }
-  };
-
-  // frontend/src/ha-integration.ts
-  function createLightRecolour({
-    colour,
-    log = console,
-    maxErrors = 3,
-    maxMissStreak = 12
-  }) {
-    const haRule = (rgb) => {
-      let [h3, s4, v2] = rgbToHsv(rgb);
-      if (s4 < 0.1) v2 = 225;
-      else if (s4 < 0.4) s4 = 0.4;
-      return hsvToRgb(h3, s4, v2);
-    };
-    const fromHex = (text) => {
-      const m3 = /^#([0-9a-f]{6})$/i.exec(text);
-      return m3 ? [0, 2, 4].map((i7) => parseInt(m3[1].slice(i7, i7 + 2), 16)) : null;
-    };
-    const close = (a3, b3) => a3.every((n5, i7) => Math.abs(n5 - b3[i7]) <= 2);
-    const validRgb = (v2) => Array.isArray(v2) && v2.length >= 3 && v2.slice(0, 3).every((n5) => typeof n5 === "number" && Number.isFinite(n5));
-    const TARGETS = [
-      {
-        tag: "hui-tile-card",
-        // icon, border, ripple and the brightness slider feature all use --tile-color
-        props: ["--tile-color"],
-        find: (el) => el.shadowRoot?.querySelector('ha-card[style*="--tile-color"]'),
-        stateObj: (el) => el._config?.entity ? el.hass?.states?.[el._config.entity] : void 0,
-        skip: (el) => Boolean(el._config?.color)
-      },
-      {
-        tag: "ha-state-control-light-brightness",
-        // the big slider in a light's dialog
-        props: ["--control-slider-color", "--control-slider-background"],
-        find: (el) => el.shadowRoot?.querySelector('ha-control-slider[style*="--control-slider-color"]'),
-        stateObj: (el) => el.stateObj,
-        skip: () => false
-      }
-    ];
-    const info = { active: false, backedOff: false, reason: "", matched: 0, missed: 0, errors: 0 };
-    let missStreak = 0;
-    const installed = /* @__PURE__ */ new Map();
-    const pending = /* @__PURE__ */ new Set();
-    const original = /* @__PURE__ */ new WeakMap();
-    const ours = /* @__PURE__ */ new WeakMap();
-    const touched = /* @__PURE__ */ new Set();
-    let pruneAt = 200;
-    const tracked = /* @__PURE__ */ new WeakSet();
-    const memo = /* @__PURE__ */ new Map();
-    const newHex = (rgb) => {
-      const key = rgb.slice(0, 3).join(",");
-      const cached = memo.get(key);
-      if (cached !== void 0) return cached;
-      const out = colour(rgb.slice(0, 3));
-      if (!validRgb(out)) throw new Error("colour() didn't return an rgb triple");
-      if (memo.size > 500) memo.clear();
-      const formatted = hex(out);
-      memo.set(key, formatted);
-      return formatted;
-    };
-    function backOff(reason) {
-      if (info.backedOff) return;
-      info.backedOff = true;
-      info.reason = reason;
-      log.warn?.(`Scenic-ZHA: light cards are back in Home Assistant's own colours (${reason}).`);
-      restoreAll();
-    }
-    function apply(target, el) {
-      if (!info.active || info.backedOff) return;
-      try {
-        if (target.skip(el)) return;
-        const node = target.find(el);
-        const stateObj = target.stateObj(el);
-        const rgb = stateObj?.attributes?.rgb_color;
-        if (!node || !validRgb(rgb)) return;
-        const known = haRule(rgb.slice(0, 3));
-        const sourceRgb = stateRgb(stateObj) || rgb;
-        for (const prop of target.props) {
-          const current = node.style.getPropertyValue(prop).trim();
-          const mine = ours.get(node)?.[prop];
-          if (current === mine) continue;
-          const seen = fromHex(current);
-          if (!seen) continue;
-          if (!close(seen, known)) {
-            info.missed += 1;
-            if (++missStreak >= maxMissStreak) return backOff("Home Assistant's light colours changed");
-            continue;
-          }
-          info.matched += 1;
-          missStreak = 0;
-          const nextHex = newHex(sourceRgb);
-          original.set(node, { ...original.get(node), [prop]: current });
-          ours.set(node, { ...ours.get(node), [prop]: nextHex });
-          if (!tracked.has(node)) {
-            tracked.add(node);
-            if (touched.size >= pruneAt) {
-              for (const ref of touched) {
-                if (!ref.deref()) touched.delete(ref);
-              }
-              pruneAt = Math.max(200, touched.size * 2);
-            }
-            touched.add(new WeakRef(node));
-          }
-          node.style.setProperty(prop, nextHex);
-        }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        if (++info.errors >= maxErrors) backOff(`errors: ${msg}`);
-      }
-    }
-    function restoreAll() {
-      pruneAt = 200;
-      for (const ref of touched) {
-        const node = ref.deref();
-        if (!node) continue;
-        tracked.delete(node);
-        try {
-          const saved = original.get(node);
-          for (const [prop, mine] of Object.entries(ours.get(node) ?? {})) {
-            if (saved && prop in saved && node.style.getPropertyValue(prop).trim() === mine) {
-              node.style.setProperty(prop, saved[prop]);
-            }
-          }
-          original.delete(node);
-          ours.delete(node);
-        } catch {
-        }
-      }
-      touched.clear();
-    }
-    function wrap(target, ctor) {
-      const proto = ctor?.prototype;
-      if (!proto || installed.has(target.tag)) return;
-      if (typeof proto.updated !== "function" || typeof proto.requestUpdate !== "function") {
-        log.warn?.(`Scenic-ZHA: ${target.tag} isn't what it used to be, so its colours are left alone.`);
-        return;
-      }
-      const previous = Object.getOwnPropertyDescriptor(proto, "updated") ?? null;
-      const inherited = proto.updated;
-      const wrapper = function(...args) {
-        try {
-          return inherited.apply(this, args);
-        } finally {
-          apply(target, this);
-        }
-      };
-      Object.defineProperty(proto, "updated", { value: wrapper, writable: true, configurable: true });
-      installed.set(target.tag, { proto, wrapper, previous });
-    }
-    function unwrap(tag) {
-      const rec = installed.get(tag);
-      if (!rec || rec.proto.updated !== rec.wrapper) return;
-      installed.delete(tag);
-      if (rec.previous) Object.defineProperty(rec.proto, "updated", rec.previous);
-      else delete rec.proto.updated;
-    }
-    function sweep() {
-      const tags = new Set(TARGETS.map((t6) => t6.tag));
-      const walk = (root, depth) => {
-        if (depth > 40) return;
-        for (const el of root.querySelectorAll("*")) {
-          const recolourable = el;
-          if (tags.has(el.localName) && typeof recolourable.requestUpdate === "function") recolourable.requestUpdate();
-          if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
-        }
-      };
-      try {
-        walk(document, 0);
-      } catch {
-      }
-    }
-    function enable() {
-      if (!window.customElements || typeof WeakRef !== "function") return false;
-      Object.assign(info, { active: true, backedOff: false, reason: "", errors: 0 });
-      missStreak = 0;
-      for (const target of TARGETS) {
-        if (installed.has(target.tag) || pending.has(target.tag)) continue;
-        const ctor = customElements.get(target.tag);
-        if (ctor) wrap(target, ctor);
-        else {
-          pending.add(target.tag);
-          void customElements.whenDefined(target.tag).then(() => {
-            pending.delete(target.tag);
-            if (!info.active || info.backedOff) return;
-            wrap(target, customElements.get(target.tag));
-            sweep();
-          });
-        }
-      }
-      sweep();
-      return true;
-    }
-    function disable() {
-      info.active = false;
-      restoreAll();
-      for (const tag of [...installed.keys()]) unwrap(tag);
-      sweep();
-    }
-    return { enable, disable, status: () => ({ ...info }) };
-  }
-  var OVERVIEW_LIGHTS_RE = /^\/(?:light|(?:home|lovelace)\/lights?)(?:\/|$)/;
-  function isOverviewLightsPath(pathname, targetPath) {
-    if (typeof pathname !== "string" || typeof targetPath !== "string" || !targetPath.trim()) return false;
-    const norm = (p5) => p5.replace(/\/+$/, "") || "/";
-    const p4 = norm(pathname);
-    const t6 = norm(targetPath.trim());
-    if (t6 === "/" || p4 === "/" || p4 === t6 || p4.startsWith(`${t6}/`)) return false;
-    return OVERVIEW_LIGHTS_RE.test(p4);
-  }
-  function createOverviewLightsRedirect({
-    win: win2 = window,
-    loc = globalThis.location,
-    hist = globalThis.history,
-    makeEvent = (type, detail) => new CustomEvent(type, { detail })
-  } = {}) {
-    let active = false;
-    let redirecting = false;
-    let target = null;
-    const check = () => {
-      if (!active || redirecting || !target || !loc || !isOverviewLightsPath(loc.pathname, target)) {
-        return false;
-      }
-      redirecting = true;
-      try {
-        hist.replaceState(null, "", `${target}${loc.search || ""}`);
-        win2.dispatchEvent(makeEvent("location-changed", { replace: true }));
-        return true;
-      } finally {
-        redirecting = false;
-      }
-    };
-    const enable = (targetPath) => {
-      const clean = typeof targetPath === "string" ? targetPath.trim().replace(/\/+$/, "") : "";
-      if (!clean || !clean.startsWith("/") || /^\/[\/\\]/.test(clean)) {
-        disable();
-        return false;
-      }
-      target = clean;
-      if (!active) {
-        active = true;
-        win2.addEventListener("location-changed", check);
-        win2.addEventListener("popstate", check);
-      }
-      return check();
-    };
-    const disable = () => {
-      target = null;
-      if (!active) return;
-      active = false;
-      win2.removeEventListener("location-changed", check);
-      win2.removeEventListener("popstate", check);
-    };
-    return { enable, disable, check, status: () => ({ active, target }) };
-  }
-  var uiState = { dashboardPath: null, redirectEnabled: false, applyRedirect: null };
-  async function followUiOptions() {
-    const hass = await pageHass();
-    if (!hass) return;
-    const recolour = createLightRecolour({ colour: shownColour });
-    const redirect = createOverviewLightsRedirect();
-    const win2 = window;
-    win2.__scenicZhaRecolour = recolour;
-    win2.__scenicZhaOverviewRedirect = redirect;
-    let recolourOn = false;
-    const setRecolour = (want) => {
-      if (want === recolourOn) return;
-      recolourOn = want;
-      if (want) recolour.enable();
-      else recolour.disable();
-    };
-    const applyRedirect = () => {
-      if (uiState.redirectEnabled && uiState.dashboardPath) redirect.enable(uiState.dashboardPath);
-      else redirect.disable();
-    };
-    uiState.applyRedirect = applyRedirect;
-    let stopWake = null;
-    const clearWake = () => {
-      stopWake?.();
-      stopWake = null;
-    };
-    const subscribe = (tries = 0) => {
-      clearWake();
-      const haEl = document.querySelector("home-assistant");
-      const conn = haEl?.hass?.connection || hass.connection;
-      if (!conn) return;
-      conn.subscribeMessage((msg) => {
-        setRecolour(Boolean(msg.recolour_light_cards));
-        uiState.redirectEnabled = Boolean(msg.redirect_overview_lights);
-        uiState.dashboardPath = msg.dashboard_path || null;
-        applyRedirect();
-      }, { type: `${DOMAIN}/ui_options` }).catch(() => {
-        if (tries < SHARED_TRIES) {
-          setTimeout(() => subscribe(tries + 1), SHARED_RETRY_S * 1e3);
-          return;
-        }
-        stopWake = listenOnlineWake(() => {
-          stopWake = null;
-          subscribe(0);
-        });
-      });
-    };
-    subscribe();
-  }
-  async function pageHass() {
-    for (let i7 = 0; i7 < 120; i7++) {
-      const haEl = document.querySelector("home-assistant");
-      const hass = haEl?.hass;
-      if (hass?.connection && hass.user) return hass;
-      await new Promise((r5) => setTimeout(r5, 1e3));
-    }
-    return null;
-  }
-  async function addDashboard() {
-    const hass = await pageHass();
-    if (!hass?.user?.is_admin) return;
-    let setup = null;
-    for (let i7 = 0; i7 < 20 && !setup; i7++) {
-      setup = await loadSetup(hass, false, { preload: false }).catch(() => null);
-      if (!setup) await new Promise((r5) => setTimeout(r5, 15e3));
-    }
-    if (!setup?.add_dashboard) return;
-    const { claimed } = await hass.callWS({ type: `${DOMAIN}/claim_dashboard` }).catch(() => ({ claimed: false }));
-    if (!claimed) return;
-    try {
-      const dashboards = await hass.callWS({ type: "lovelace/dashboards/list" });
-      for (const d3 of dashboards) {
-        const config = await hass.callWS({
-          type: "lovelace/config",
-          url_path: d3.url_path
-        }).catch(() => null);
-        if (config?.strategy?.type === STRATEGY) return;
-      }
-      const taken = dashboards.some((d3) => d3.url_path === "lights") || hass.panels?.lights;
-      const urlPath = taken ? "scenic-zha-lights" : "lights";
-      await hass.callWS({
-        type: "lovelace/dashboards/create",
-        url_path: urlPath,
-        allow_single_word: true,
-        mode: "storage",
-        title: "Lights",
-        icon: "mdi:lamps",
-        show_in_sidebar: true,
-        require_admin: false
-      });
-      await hass.callWS({ type: "lovelace/config/save", url_path: urlPath, config: { strategy: { type: STRATEGY } } });
-      uiState.dashboardPath = `/${urlPath}`;
-      uiState.applyRedirect?.();
-    } catch {
-      hass.callWS({ type: `${DOMAIN}/claim_dashboard`, release: true }).catch(() => {
-      });
-    }
-  }
-  function startHaIntegration() {
-    const win2 = window;
-    if (!win2.scenicZhaUiOptionsFollowing) {
-      win2.scenicZhaUiOptionsFollowing = true;
-      void followUiOptions();
-    }
-    if (!win2.scenicZhaAddingDashboard) {
-      win2.scenicZhaAddingDashboard = true;
-      void addDashboard();
-    }
-  }
-
-  // frontend/src/light-bar.ts
-  var ScenicZhaLightBarBase = class extends ScenicZhaCard {
-    static properties = {
-      _dragging: { state: true }
-    };
-    _pending;
-    _dragged;
-    _propBase;
-    _viewState;
-    constructor() {
-      super();
-      this._dragging = null;
-      this._pending = null;
-      this._dragged = null;
-      this._propBase = null;
-      this._viewState = null;
-    }
-    get _barConfig() {
-      return this._config || { entity: "" };
-    }
-    _validate(config) {
-      const cfg = config;
-      if (!cfg?.entity || typeof cfg.entity !== "string") {
-        throw new Error("entity must be a light entity_id");
-      }
-    }
-    setConfig(config) {
-      this._settle();
-      this._clearDragged();
-      this._propBase = null;
-      super.setConfig(config);
-    }
-    getCardSize() {
-      return 2;
-    }
-    get _members() {
-      const cfg = this._barConfig;
-      return Array.isArray(cfg.member_entities) && cfg.member_entities.length ? cfg.member_entities : null;
-    }
-    _lightIds() {
-      return [.../* @__PURE__ */ new Set([this._barConfig.entity, ...this._members || []])];
-    }
-    _watching() {
-      const cfg = this._barConfig;
-      return [
-        ...new Set([cfg.entity, ...this._members || [], cfg.select_entity_id].filter((id) => Boolean(id)))
-      ];
-    }
-    connectedCallback() {
-      super.connectedCallback();
-      lightBars.add(this);
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      queueMicrotask(() => {
-        if (!this.isConnected) {
-          lightBars.delete(this);
-          this._settle();
-          this._clearDragged();
-          this._dragging = null;
-          this._propBase = null;
-        }
-      });
-    }
-    refreshShared() {
-      this.requestUpdate();
-    }
-    _update() {
-      this.requestUpdate();
-    }
-    // The scene whose colours the light shows: the room's running scene or the lamp's Own Scene.
-    _activeScene() {
-      const cfg = this._barConfig;
-      if (!cfg.zone_id && !cfg.select_entity_id) {
-        return pickedTiles.get(cfg.entity)?.scene || lampScene(cfg.entity);
-      }
-      return activeZoneScene(this._hass, cfg.zone_id ?? null, cfg.select_entity_id ?? null, cfg.scenes ?? null);
-    }
-    _memberSignify(id) {
-      return memberSignify(this._barConfig, id);
-    }
-    _memberDimmable(id, state) {
-      return memberDimmable(this._barConfig, id, state);
-    }
-    _memberMinBri(id, baseBri) {
-      return memberMinBri(this._barConfig, id, baseBri);
-    }
-    _onDimmableMembers() {
-      if (!this._members || !this._hass) return [];
-      const out = [];
-      for (const id of this._members) {
-        const state = this._hass.states[id];
-        if (!isLightOffline(id, state) && state?.state === "on" && this._memberDimmable(id, state) && typeof state.attributes?.brightness === "number") {
-          out.push({ id, state, bri: state.attributes.brightness });
-        }
-      }
-      return out;
-    }
-    _selectState() {
-      const selId = this._barConfig.select_entity_id;
-      return selId ? this._hass?.states[selId]?.state ?? null : null;
-    }
-    _clearDragged() {
-      if (this._dragged?.timer != null) clearTimeout(this._dragged.timer);
-      this._dragged = null;
-    }
-    _startDragHold(pct, watch, targets) {
-      this._settle();
-      this._clearDragged();
-      const seen = new Map(watch.map((id) => [id, this._hass?.states[id]]));
-      this._dragged = {
-        pct,
-        watch,
-        targets,
-        seen,
-        narrowed: false,
-        timer: setTimeout(() => {
-          this._dragged = null;
-          this.requestUpdate();
-        }, PENDING_MS)
-      };
-    }
-    _callLight(service, data, target) {
-      if (!this._hass) return;
-      const hass = this._hass;
-      const dragged = this._dragged;
-      const propBase = this._propBase;
-      catchToast(hass.callService("light", service, data, target), (err) => {
-        let changed = false;
-        if (dragged && this._dragged === dragged) {
-          this._clearDragged();
-          changed = true;
-        }
-        if (propBase && this._propBase === propBase) {
-          this._propBase = null;
-          changed = true;
-        }
-        const singleId = typeof target?.entity_id === "string" ? target.entity_id : null;
-        if (singleId && (!this._members || singleId !== this._barConfig.entity) && isDeliveryError(err)) {
-          markLightUnresponsive(hass, singleId);
-        } else if (changed) {
-          this.requestUpdate();
-        }
-      });
-    }
-    _applyBrightness(pct) {
-      if (!this._hass) return;
-      const plan = groupBrightnessTargets(this._barConfig, this._hass.states, pct, {
-        pending: Boolean(this._pending),
-        propBase: this._propBase
-      });
-      if (plan.kind === "noop") {
-        if (plan.propBase !== void 0) {
-          this._propBase = plan.propBase;
-          if (plan.propBase) this._clearDragged();
-        }
-        return;
-      }
-      this._propBase = plan.propBase;
-      if (plan.kind === "single") {
-        this._startDragHold(plan.clampedPct, plan.watch, plan.watchTargets);
-        this._callLight("turn_on", { brightness: plan.brightness }, { entity_id: plan.entityId });
-        return;
-      }
-      this._startDragHold(plan.clampedPct, plan.ids, plan.targets);
-      for (const group of plan.groups) {
-        this._callLight(
-          "turn_on",
-          { brightness: group.brightness },
-          { entity_id: group.entityIds.length === 1 ? group.entityIds[0] : group.entityIds }
-        );
-      }
-    }
-    _snapshot() {
-      return computeLightSnapshot(this._barConfig.entity, this._members, this._hass?.states);
-    }
-    _toggle() {
-      if (!this._hass) return;
-      const hass = this._hass;
-      const cfg = this._barConfig;
-      const { unavailable, actualOn } = this._snapshot();
-      if (unavailable) return;
-      const nextOn = !(this._pending?.on ?? actualOn);
-      this._settle();
-      this._clearDragged();
-      this._propBase = null;
-      const seen = new Map(this._lightIds().map((id) => [id, hass.states[id]]));
-      const pending = {
-        on: nextOn,
-        seen,
-        timer: setTimeout(() => {
-          this._settle();
-          this.requestUpdate();
-        }, PENDING_MS)
-      };
-      this._pending = pending;
-      catchToast(
-        hass.callService(cfg.entity.split(".")[0], nextOn ? "turn_on" : "turn_off", {}, { entity_id: cfg.entity }),
-        (err) => {
-          if (this._pending === pending) this._settle();
-          if (!this._members && isDeliveryError(err)) {
-            markLightUnresponsive(hass, cfg.entity);
-          } else {
-            this.requestUpdate();
-          }
-        }
-      );
-      const plugs = Array.isArray(cfg.plug_entities) ? cfg.plug_entities.filter(Boolean) : [];
-      if (plugs.length) {
-        catchToast(
-          hass.callService(
-            "switch",
-            nextOn ? "turn_on" : "turn_off",
-            {},
-            { entity_id: plugs.length === 1 ? plugs[0] : plugs }
-          )
-        );
-      }
-      this.requestUpdate();
-    }
-    _settle() {
-      if (this._pending?.timer != null) clearTimeout(this._pending.timer);
-      this._pending = null;
-    }
-    _syncPropBase() {
-      const prop = this._propBase;
-      if (!prop) return;
-      const onDim = this._onDimmableMembers();
-      const sameSet = onDim.length === prop.baseline.size && onDim.every(({ id }) => prop.baseline.has(id));
-      if (prop.selectState !== this._selectState() || !sameSet) {
-        this._propBase = null;
-        return;
-      }
-      const expired = Date.now() - prop.at > PENDING_MS;
-      for (const { id, bri } of onDim) {
-        const sent = prop.sent.get(id);
-        if (sent !== void 0 && Math.abs(bri - sent) <= PROP_TOLERANCE) {
-          prop.reported.add(id);
-          continue;
-        }
-        const prior = prop.prior.get(id) || [];
-        if (prop.reported.has(id) || expired || !prior.some((v2) => Math.abs(bri - v2) <= PROP_TOLERANCE)) {
-          this._propBase = null;
-          return;
-        }
-      }
-    }
-    _name() {
-      const cfg = this._barConfig;
-      return cfg.name || this._hass?.states[cfg.entity]?.attributes?.friendly_name || cfg.entity;
-    }
-    _icon(snap) {
-      const cfg = this._barConfig;
-      if (cfg.icon) return cfg.icon;
-      if (snap.useGroupCounts) return snap.unavailable ? "mdi:lightbulb-group-off-outline" : "mdi:lightbulb-group";
-      if (snap.entityState?.attributes?.icon) return snap.entityState.attributes.icon;
-      if (cfg.plug) return "mdi:power-socket-eu";
-      if (snap.unavailable) return snap.unresponsive ? "mdi:lightbulb-alert-outline" : "mdi:lightbulb-off-outline";
-      return snap.actualOn ? "mdi:lightbulb" : "mdi:lightbulb-outline";
-    }
-    _reconcileAndBuildState() {
-      const cfg = this._barConfig;
-      const snap = this._snapshot();
-      const { entityState, availableMembers, onMembers, unavailable, actualOn } = snap;
-      const lightIds = this._lightIds();
-      if (unavailable) {
-        this._settle();
-        this._clearDragged();
-        this._dragging = null;
-        this._propBase = null;
-      } else {
-        this._syncPropBase();
-      }
-      let brightnessVals = onMembers.map((s4) => s4.attributes?.brightness).filter((b3) => typeof b3 === "number");
-      if (!brightnessVals.length && actualOn && entityState?.state === "on" && typeof entityState.attributes?.brightness === "number") {
-        brightnessVals = [entityState.attributes.brightness];
-      }
-      const pct = brightnessVals.length ? Math.max(1, Math.round(brightnessVals.reduce((a3, b3) => a3 + b3, 0) / brightnessVals.length / 255 * 100)) : 0;
-      if (this._hass) {
-        const allAvailableOn = availableMembers.length ? availableMembers.every((s4) => s4.state === "on") : actualOn;
-        const reported = this._pending && lightIds.some((id) => this._hass?.states[id] !== this._pending?.seen.get(id));
-        const pendingSettled = this._pending && (this._pending.on ? allAvailableOn : !actualOn);
-        if (reported && pendingSettled) {
-          this._settle();
-        } else if (reported && this._pending && !this._pending.narrowed) {
-          this._pending.narrowed = true;
-          if (this._pending.timer != null) clearTimeout(this._pending.timer);
-          this._pending.timer = setTimeout(() => {
-            this._settle();
-            this.requestUpdate();
-          }, DRAG_STRAGGLER_MS);
-        }
-        if (this._dragged) {
-          const { watch, seen, targets } = this._dragged;
-          const settledCount = watch.filter((id) => {
-            const cur = this._hass?.states[id];
-            if (!cur || cur === seen.get(id)) return false;
-            const want = targets.get(id);
-            if (typeof want !== "number") return true;
-            return cur.state === "on" && typeof cur.attributes?.brightness === "number" && Math.abs(cur.attributes.brightness - want) <= PROP_TOLERANCE;
-          }).length;
-          if (settledCount >= watch.length) {
-            this._clearDragged();
-          } else if (settledCount > 0 && !this._dragged.narrowed) {
-            this._dragged.narrowed = true;
-            if (this._dragged.timer != null) clearTimeout(this._dragged.timer);
-            this._dragged.timer = setTimeout(() => {
-              this._dragged = null;
-              this.requestUpdate();
-            }, DRAG_STRAGGLER_MS);
-          }
-        }
-      }
-      const pending = this._pending;
-      const dragged = unavailable || pending ? null : this._dragging ?? this._dragged?.pct ?? null;
-      const shownOn = unavailable ? false : pending ? pending.on : actualOn || dragged != null;
-      const scene = cfg.plug || unavailable ? null : this._activeScene();
-      const { rgb: rawRgb, gradient: rawGradient } = cfg.plug ? { rgb: AMBER, gradient: [] } : barColourState(scene, actualOn ? entityState : null, onMembers);
-      const rgb = cleanRgb(rawRgb) || [...AMBER];
-      const gradient = Array.isArray(rawGradient) ? rawGradient.map(cleanRgb).filter((c4) => c4 !== null) : [];
-      const dimmable = (this._members || [cfg.entity]).some(
-        (id) => this._memberDimmable(id, this._hass?.states[id])
-      );
-      const name = this._name();
-      const icon = this._icon(snap);
-      let tint = null;
-      if (shownOn) {
-        const colours = scene ? sceneColours(scene) : null;
-        const look = colours?.length ? sceneLook(colours, { raw: scene?.kind === "effect" }) : sceneLook([rgb], { raw: true });
-        tint = look["--tint"] ?? null;
-      }
-      const sliderFill = shownOn && gradient.length >= 2 ? `linear-gradient(90deg, ${gradient.map((c4) => `rgb(${c4})`).join(", ")})` : null;
-      return {
-        ...snap,
-        pending,
-        dragged,
-        pct,
-        shownOn,
-        scene,
-        rgb,
-        gradient,
-        onCount: onMembers.length,
-        availCount: availableMembers.length,
-        dimmable,
-        name,
-        icon,
-        tint,
-        sliderFill
-      };
-    }
-    willUpdate(_changed) {
-      if (this._config) {
-        this._viewState = this._reconcileAndBuildState();
-      } else {
-        this._viewState = null;
-      }
-    }
-    _onSliderInput(ev) {
-      const input = ev.currentTarget;
-      this._dragging = Number(input.value);
-    }
-    _onSliderChange(ev) {
-      if (!this._hass) return;
-      const input = ev.currentTarget;
-      this._applyBrightness(Number(input.value));
-      this._dragging = null;
-    }
-  };
-  var ScenicZhaLightBar = class extends ScenicZhaLightBarBase {
-    static styles = [
-      TACTILE_CSS,
-      ICON_BADGE_CSS,
-      SLIDER_CSS,
-      i`
+    `}};function Na({colour:i,log:e=console,maxErrors:t=3,maxMissStreak:n=12}){let s=k=>{let[R,M,B]=le(k);return M<.1?B=225:M<.4&&(M=.4),he(R,M,B)},r=k=>{let R=/^#([0-9a-f]{6})$/i.exec(k);return R?[0,2,4].map(M=>parseInt(R[1].slice(M,M+2),16)):null},o=(k,R)=>k.every((M,B)=>Math.abs(M-R[B])<=2),l=k=>Array.isArray(k)&&k.length>=3&&k.slice(0,3).every(R=>typeof R=="number"&&Number.isFinite(R)),a=[{tag:"hui-tile-card",props:["--tile-color"],find:k=>k.shadowRoot?.querySelector('ha-card[style*="--tile-color"]'),stateObj:k=>k._config?.entity?k.hass?.states?.[k._config.entity]:void 0,skip:k=>!!k._config?.color},{tag:"ha-state-control-light-brightness",props:["--control-slider-color","--control-slider-background"],find:k=>k.shadowRoot?.querySelector('ha-control-slider[style*="--control-slider-color"]'),stateObj:k=>k.stateObj,skip:()=>!1}],c={active:!1,backedOff:!1,reason:"",matched:0,missed:0,errors:0},d=0,h=new Map,p=new Set,m=new WeakMap,f=new WeakMap,_=new Set,b=200,g=new WeakSet,v=new Map,E=k=>{let R=k.slice(0,3).join(","),M=v.get(R);if(M!==void 0)return M;let B=i(k.slice(0,3));if(!l(B))throw new Error("colour() didn't return an rgb triple");v.size>500&&v.clear();let N=kt(B);return v.set(R,N),N};function C(k){c.backedOff||(c.backedOff=!0,c.reason=k,e.warn?.(`Scenic-ZHA: light cards are back in Home Assistant's own colours (${k}).`),A())}function $(k,R){if(!(!c.active||c.backedOff))try{if(k.skip(R))return;let M=k.find(R),B=k.stateObj(R),N=B?.attributes?.rgb_color;if(!M||!l(N))return;let W=s(N.slice(0,3)),Vt=Ve(B)||N;for(let et of k.props){let jt=M.style.getPropertyValue(et).trim(),Fi=f.get(M)?.[et];if(jt===Fi)continue;let Tn=r(jt);if(!Tn)continue;if(!o(Tn,W)){if(c.missed+=1,++d>=n)return C("Home Assistant's light colours changed");continue}c.matched+=1,d=0;let $n=E(Vt);if(m.set(M,{...m.get(M),[et]:jt}),f.set(M,{...f.get(M),[et]:$n}),!g.has(M)){if(g.add(M),_.size>=b){for(let Gt of _)Gt.deref()||_.delete(Gt);b=Math.max(200,_.size*2)}_.add(new WeakRef(M))}M.style.setProperty(et,$n)}}catch(M){let B=M instanceof Error?M.message:String(M);++c.errors>=t&&C(`errors: ${B}`)}}function A(){b=200;for(let k of _){let R=k.deref();if(R){g.delete(R);try{let M=m.get(R);for(let[B,N]of Object.entries(f.get(R)??{}))M&&B in M&&R.style.getPropertyValue(B).trim()===N&&R.style.setProperty(B,M[B]);m.delete(R),f.delete(R)}catch{}}}_.clear()}function z(k,R){let M=R?.prototype;if(!M||h.has(k.tag))return;if(typeof M.updated!="function"||typeof M.requestUpdate!="function"){e.warn?.(`Scenic-ZHA: ${k.tag} isn't what it used to be, so its colours are left alone.`);return}let B=Object.getOwnPropertyDescriptor(M,"updated")??null,N=M.updated,W=function(...Vt){try{return N.apply(this,Vt)}finally{$(k,this)}};Object.defineProperty(M,"updated",{value:W,writable:!0,configurable:!0}),h.set(k.tag,{proto:M,wrapper:W,previous:B})}function T(k){let R=h.get(k);!R||R.proto.updated!==R.wrapper||(h.delete(k),R.previous?Object.defineProperty(R.proto,"updated",R.previous):delete R.proto.updated)}function O(){let k=new Set(a.map(M=>M.tag)),R=(M,B)=>{if(!(B>40))for(let N of M.querySelectorAll("*")){let W=N;k.has(N.localName)&&typeof W.requestUpdate=="function"&&W.requestUpdate(),N.shadowRoot&&R(N.shadowRoot,B+1)}};try{R(document,0)}catch{}}function H(){if(!window.customElements||typeof WeakRef!="function")return!1;Object.assign(c,{active:!0,backedOff:!1,reason:"",errors:0}),d=0;for(let k of a){if(h.has(k.tag)||p.has(k.tag))continue;let R=customElements.get(k.tag);R?z(k,R):(p.add(k.tag),customElements.whenDefined(k.tag).then(()=>{p.delete(k.tag),!(!c.active||c.backedOff)&&(z(k,customElements.get(k.tag)),O())}))}return O(),!0}function D(){c.active=!1,A();for(let k of[...h.keys()])T(k);O()}return{enable:H,disable:D,status:()=>({...c})}}var Ia=/^\/(?:light|(?:home|lovelace)\/lights?)(?:\/|$)/;function Oa(i,e){if(typeof i!="string"||typeof e!="string"||!e.trim())return!1;let t=r=>r.replace(/\/+$/,"")||"/",n=t(i),s=t(e.trim());return s==="/"||n==="/"||n===s||n.startsWith(`${s}/`)?!1:Ia.test(n)}function Ka({win:i=window,loc:e=globalThis.location,hist:t=globalThis.history,makeEvent:n=(s,r)=>new CustomEvent(s,{detail:r})}={}){let s=!1,r=!1,o=null,l=()=>{if(!s||r||!o||!e||!Oa(e.pathname,o))return!1;r=!0;try{return t.replaceState(null,"",`${o}${e.search||""}`),i.dispatchEvent(n("location-changed",{replace:!0})),!0}finally{r=!1}},a=d=>{let h=typeof d=="string"?d.trim().replace(/\/+$/,""):"";return!h||!h.startsWith("/")||/^\/[\/\\]/.test(h)?(c(),!1):(o=h,s||(s=!0,i.addEventListener("location-changed",l),i.addEventListener("popstate",l)),l())},c=()=>{o=null,s&&(s=!1,i.removeEventListener("location-changed",l),i.removeEventListener("popstate",l))};return{enable:a,disable:c,check:l,status:()=>({active:s,target:o})}}var Qe={dashboardPath:null,redirectEnabled:!1,applyRedirect:null};async function Fa(){let i=await Lo();if(!i)return;let e=Na({colour:Ee}),t=Ka(),n=window;n.__scenicZhaRecolour=e,n.__scenicZhaOverviewRedirect=t;let s=!1,r=d=>{d!==s&&(s=d,d?e.enable():e.disable())},o=()=>{Qe.redirectEnabled&&Qe.dashboardPath?t.enable(Qe.dashboardPath):t.disable()};Qe.applyRedirect=o;let l=null,a=()=>{l?.(),l=null},c=(d=0)=>{a();let p=document.querySelector("home-assistant")?.hass?.connection||i.connection;p&&p.subscribeMessage(m=>{r(!!m.recolour_light_cards),Qe.redirectEnabled=!!m.redirect_overview_lights,Qe.dashboardPath=m.dashboard_path||null,o()},{type:`${P}/ui_options`}).catch(()=>{if(d<36){setTimeout(()=>c(d+1),5*1e3);return}l=ys(()=>{l=null,c(0)})})};c()}async function Lo(){for(let i=0;i<120;i++){let t=document.querySelector("home-assistant")?.hass;if(t?.connection&&t.user)return t;await new Promise(n=>setTimeout(n,1e3))}return null}async function Ua(){let i=await Lo();if(!i?.user?.is_admin)return;let e=null;for(let n=0;n<20&&!e;n++)e=await Oe(i,!1,{preload:!1}).catch(()=>null),e||await new Promise(s=>setTimeout(s,15e3));if(!e?.add_dashboard)return;let{claimed:t}=await i.callWS({type:`${P}/claim_dashboard`}).catch(()=>({claimed:!1}));if(t)try{let n=await i.callWS({type:"lovelace/dashboards/list"});for(let o of n)if((await i.callWS({type:"lovelace/config",url_path:o.url_path}).catch(()=>null))?.strategy?.type===is)return;let r=n.some(o=>o.url_path==="lights")||i.panels?.lights?"scenic-zha-lights":"lights";await i.callWS({type:"lovelace/dashboards/create",url_path:r,allow_single_word:!0,mode:"storage",title:"Lights",icon:"mdi:lamps",show_in_sidebar:!0,require_admin:!1}),await i.callWS({type:"lovelace/config/save",url_path:r,config:{strategy:{type:is}}}),Qe.dashboardPath=`/${r}`,Qe.applyRedirect?.()}catch{i.callWS({type:`${P}/claim_dashboard`,release:!0}).catch(()=>{})}}function Po(){let i=window;i.scenicZhaUiOptionsFollowing||(i.scenicZhaUiOptionsFollowing=!0,Fa()),i.scenicZhaAddingDashboard||(i.scenicZhaAddingDashboard=!0,Ua())}var yt=class extends ue{static properties={_dragging:{state:!0}};_pending;_dragged;_propBase;_viewState;constructor(){super(),this._dragging=null,this._pending=null,this._dragged=null,this._propBase=null,this._viewState=null}get _barConfig(){return this._config||{entity:""}}_validate(e){let t=e;if(!t?.entity||typeof t.entity!="string")throw new Error("entity must be a light entity_id")}setConfig(e){this._settle(),this._clearDragged(),this._propBase=null,super.setConfig(e)}getCardSize(){return 2}get _members(){let e=this._barConfig;return Array.isArray(e.member_entities)&&e.member_entities.length?e.member_entities:null}_lightIds(){return[...new Set([this._barConfig.entity,...this._members||[]])]}_watching(){let e=this._barConfig;return[...new Set([e.entity,...this._members||[],e.select_entity_id].filter(t=>!!t))]}connectedCallback(){super.connectedCallback(),ut.add(this)}disconnectedCallback(){super.disconnectedCallback(),queueMicrotask(()=>{this.isConnected||(ut.delete(this),this._settle(),this._clearDragged(),this._dragging=null,this._propBase=null)})}refreshShared(){this.requestUpdate()}_update(){this.requestUpdate()}_activeScene(){let e=this._barConfig;return!e.zone_id&&!e.select_entity_id?Ne.get(e.entity)?.scene||mt(e.entity):Ye(this._hass,e.zone_id??null,e.select_entity_id??null,e.scenes??null)}_memberSignify(e){return xi(this._barConfig,e)}_memberDimmable(e,t){return vi(this._barConfig,e,t)}_memberMinBri(e,t){return Ms(this._barConfig,e,t)}_onDimmableMembers(){if(!this._members||!this._hass)return[];let e=[];for(let t of this._members){let n=this._hass.states[t];!Ae(t,n)&&n?.state==="on"&&this._memberDimmable(t,n)&&typeof n.attributes?.brightness=="number"&&e.push({id:t,state:n,bri:n.attributes.brightness})}return e}_selectState(){let e=this._barConfig.select_entity_id;return e?this._hass?.states[e]?.state??null:null}_clearDragged(){this._dragged?.timer!=null&&clearTimeout(this._dragged.timer),this._dragged=null}_startDragHold(e,t,n){this._settle(),this._clearDragged();let s=new Map(t.map(r=>[r,this._hass?.states[r]]));this._dragged={pct:e,watch:t,targets:n,seen:s,narrowed:!1,timer:setTimeout(()=>{this._dragged=null,this.requestUpdate()},5e3)}}_callLight(e,t,n){if(!this._hass)return;let s=this._hass,r=this._dragged,o=this._propBase;te(s.callService("light",e,t,n),l=>{let a=!1;r&&this._dragged===r&&(this._clearDragged(),a=!0),o&&this._propBase===o&&(this._propBase=null,a=!0);let c=typeof n?.entity_id=="string"?n.entity_id:null;c&&(!this._members||c!==this._barConfig.entity)&&ge(l)?de(s,c):a&&this.requestUpdate()})}_applyBrightness(e){if(!this._hass)return;let t=so(this._barConfig,this._hass.states,e,{pending:!!this._pending,propBase:this._propBase});if(t.kind==="noop"){t.propBase!==void 0&&(this._propBase=t.propBase,t.propBase&&this._clearDragged());return}if(this._propBase=t.propBase,t.kind==="single"){this._startDragHold(t.clampedPct,t.watch,t.watchTargets),this._callLight("turn_on",{brightness:t.brightness},{entity_id:t.entityId});return}this._startDragHold(t.clampedPct,t.ids,t.targets);for(let n of t.groups)this._callLight("turn_on",{brightness:n.brightness},{entity_id:n.entityIds.length===1?n.entityIds[0]:n.entityIds})}_snapshot(){return io(this._barConfig.entity,this._members,this._hass?.states)}_toggle(){if(!this._hass)return;let e=this._hass,t=this._barConfig,{unavailable:n,actualOn:s}=this._snapshot();if(n)return;let r=!(this._pending?.on??s);this._settle(),this._clearDragged(),this._propBase=null;let o=new Map(this._lightIds().map(c=>[c,e.states[c]])),l={on:r,seen:o,timer:setTimeout(()=>{this._settle(),this.requestUpdate()},5e3)};this._pending=l,te(e.callService(t.entity.split(".")[0],r?"turn_on":"turn_off",{},{entity_id:t.entity}),c=>{this._pending===l&&this._settle(),!this._members&&ge(c)?de(e,t.entity):this.requestUpdate()});let a=Array.isArray(t.plug_entities)?t.plug_entities.filter(Boolean):[];a.length&&te(e.callService("switch",r?"turn_on":"turn_off",{},{entity_id:a.length===1?a[0]:a})),this.requestUpdate()}_settle(){this._pending?.timer!=null&&clearTimeout(this._pending.timer),this._pending=null}_syncPropBase(){let e=this._propBase;if(!e)return;let t=this._onDimmableMembers(),n=t.length===e.baseline.size&&t.every(({id:r})=>e.baseline.has(r));if(e.selectState!==this._selectState()||!n){this._propBase=null;return}let s=Date.now()-e.at>5e3;for(let{id:r,bri:o}of t){let l=e.sent.get(r);if(l!==void 0&&Math.abs(o-l)<=Ut){e.reported.add(r);continue}let a=e.prior.get(r)||[];if(e.reported.has(r)||s||!a.some(c=>Math.abs(o-c)<=Ut)){this._propBase=null;return}}}_name(){let e=this._barConfig;return e.name||this._hass?.states[e.entity]?.attributes?.friendly_name||e.entity}_icon(e){let t=this._barConfig;return t.icon?t.icon:e.useGroupCounts?e.unavailable?"mdi:lightbulb-group-off-outline":"mdi:lightbulb-group":e.entityState?.attributes?.icon?e.entityState.attributes.icon:t.plug?"mdi:power-socket-eu":e.unavailable?e.unresponsive?"mdi:lightbulb-alert-outline":"mdi:lightbulb-off-outline":e.actualOn?"mdi:lightbulb":"mdi:lightbulb-outline"}_reconcileAndBuildState(){let e=this._barConfig,t=this._snapshot(),{entityState:n,availableMembers:s,onMembers:r,unavailable:o,actualOn:l}=t,a=this._lightIds();o?(this._settle(),this._clearDragged(),this._dragging=null,this._propBase=null):this._syncPropBase();let c=r.map(T=>T.attributes?.brightness).filter(T=>typeof T=="number");!c.length&&l&&n?.state==="on"&&typeof n.attributes?.brightness=="number"&&(c=[n.attributes.brightness]);let d=c.length?Math.max(1,Math.round(c.reduce((T,O)=>T+O,0)/c.length/255*100)):0;if(this._hass){let T=s.length?s.every(D=>D.state==="on"):l,O=this._pending&&a.some(D=>this._hass?.states[D]!==this._pending?.seen.get(D)),H=this._pending&&(this._pending.on?T:!l);if(O&&H?this._settle():O&&this._pending&&!this._pending.narrowed&&(this._pending.narrowed=!0,this._pending.timer!=null&&clearTimeout(this._pending.timer),this._pending.timer=setTimeout(()=>{this._settle(),this.requestUpdate()},Rs)),this._dragged){let{watch:D,seen:k,targets:R}=this._dragged,M=D.filter(B=>{let N=this._hass?.states[B];if(!N||N===k.get(B))return!1;let W=R.get(B);return typeof W!="number"?!0:N.state==="on"&&typeof N.attributes?.brightness=="number"&&Math.abs(N.attributes.brightness-W)<=Ut}).length;M>=D.length?this._clearDragged():M>0&&!this._dragged.narrowed&&(this._dragged.narrowed=!0,this._dragged.timer!=null&&clearTimeout(this._dragged.timer),this._dragged.timer=setTimeout(()=>{this._dragged=null,this.requestUpdate()},Rs))}}let h=this._pending,p=o||h?null:this._dragging??this._dragged?.pct??null,m=o?!1:h?h.on:l||p!=null,f=e.plug||o?null:this._activeScene(),{rgb:_,gradient:b}=e.plug?{rgb:V,gradient:[]}:On(f,l?n:null,r),g=ie(_)||[...V],v=Array.isArray(b)?b.map(ie).filter(T=>T!==null):[],E=(this._members||[e.entity]).some(T=>this._memberDimmable(T,this._hass?.states[T])),C=this._name(),$=this._icon(t),A=null;if(m){let T=f?Te(f):null;A=(T?.length?Ce(T,{raw:f?.kind==="effect"}):Ce([g],{raw:!0}))["--tint"]??null}let z=m&&v.length>=2?`linear-gradient(90deg, ${v.map(T=>`rgb(${T})`).join(", ")})`:null;return{...t,pending:h,dragged:p,pct:d,shownOn:m,scene:f,rgb:g,gradient:v,onCount:r.length,availCount:s.length,dimmable:E,name:C,icon:$,tint:A,sliderFill:z}}willUpdate(e){this._config?this._viewState=this._reconcileAndBuildState():this._viewState=null}_onSliderInput(e){let t=e.currentTarget;this._dragging=Number(t.value)}_onSliderChange(e){if(!this._hass)return;let t=e.currentTarget;this._applyBrightness(Number(t.value)),this._dragging=null}},Ni=class extends yt{static styles=[ae,be,Nt,L`
       :host {
         display: block;
-        --light-rgb: ${r(AMBER.join(", "))};
+        --light-rgb: ${we(V.join(", "))};
         --bar-h: 34px;
         --bar-r: 4px;
       }
@@ -11941,76 +2224,27 @@
         width: 100%;
         margin-top: 6px;
       }
-    `,
-      THIN_SLIDER_CSS,
-      i`
+    `,_i,L`
       [hidden] {
         display: none !important;
       }
-    `
-    ];
-    _onBackClick() {
-      this.dispatchEvent(new CustomEvent("scenic-zha-back", { bubbles: true, composed: true }));
-    }
-    _onToggleClick(ev) {
-      ev.stopPropagation();
-      const s4 = this._viewState;
-      if (!s4?.unavailable) this._toggle();
-    }
-    render() {
-      if (!this._config) return A;
-      const cfg = this._barConfig;
-      const s4 = this._viewState ?? this._reconcileAndBuildState();
-      const {
-        unavailable,
-        unresponsive,
-        useGroupCounts,
-        offlineCount,
-        actualOn,
-        pending,
-        dragged,
-        pct,
-        shownOn,
-        rgb,
-        dimmable,
-        name,
-        icon,
-        tint,
-        sliderFill
-      } = s4;
-      const note = unavailable ? unresponsive ? t3("state_not_responding", this._hass) : t3("state_unavailable", this._hass) : useGroupCounts && offlineCount > 0 ? t3(offlineCount === 1 ? "state_light_offline" : "state_lights_offline", this._hass, { n: offlineCount }) : "";
-      const sliderPct = this._dragging != null && !unavailable ? this._dragging : unavailable ? 0 : dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
-      const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
-      const cardClasses = [
-        "hd",
-        shownOn ? "on" : "",
-        unavailable ? "unavailable" : "",
-        this._dragging != null ? "adj" : "",
-        !dimmable ? "plain" : ""
-      ].filter(Boolean).join(" ");
-      const cardStyles = {
-        "--light-rgb": rgb.join(", "),
-        "--bulb-ink": inkFor(rgb),
-        "--slider-fill": sliderFill,
-        "--tint": tint
-      };
-      return b2`
-      <div class=${cardClasses} style=${o5(cardStyles)}>
+    `];_onBackClick(){this.dispatchEvent(new CustomEvent("scenic-zha-back",{bubbles:!0,composed:!0}))}_onToggleClick(e){e.stopPropagation(),this._viewState?.unavailable||this._toggle()}render(){if(!this._config)return x;let e=this._barConfig,t=this._viewState??this._reconcileAndBuildState(),{unavailable:n,unresponsive:s,useGroupCounts:r,offlineCount:o,actualOn:l,pending:a,dragged:c,pct:d,shownOn:h,rgb:p,dimmable:m,name:f,icon:_,tint:b,sliderFill:g}=t,v=n?s?u("state_not_responding",this._hass):u("state_unavailable",this._hass):r&&o>0?u(o===1?"state_light_offline":"state_lights_offline",this._hass,{n:o}):"",E=this._dragging!=null&&!n?this._dragging:n?0:c??(a?.on===!1?0:l?d:0),C=this._dragging!=null&&!n?null:E||1,$=["hd",h?"on":"",n?"unavailable":"",this._dragging!=null?"adj":"",m?"":"plain"].filter(Boolean).join(" "),A={"--light-rgb":p.join(", "),"--bulb-ink":Be(p),"--slider-fill":g,"--tint":b};return y`
+      <div class=${$} style=${j(A)}>
         <div class="top">
-          ${cfg.back ? b2`<button type="button" class="back" aria-label=${t3("common_back", this._hass)} @click=${this._onBackClick}><ha-icon icon="mdi:arrow-left"></ha-icon></button>` : A}
+          ${e.back?y`<button type="button" class="back" aria-label=${u("common_back",this._hass)} @click=${this._onBackClick}><ha-icon icon="mdi:arrow-left"></ha-icon></button>`:x}
           <button
             type="button"
             class="badge light"
-            ?disabled=${unavailable}
-            aria-pressed=${String(shownOn)}
-            aria-label=${t3("state_toggle_name", this._hass, { name })}
+            ?disabled=${n}
+            aria-pressed=${String(h)}
+            aria-label=${u("state_toggle_name",this._hass,{name:f})}
             @click=${this._onToggleClick}
           >
-            <ha-icon class="room-ic" icon=${icon}></ha-icon>
+            <ha-icon class="room-ic" icon=${_}></ha-icon>
           </button>
           <div class="head-meta">
-            <div class="name">${name}</div>
-            <div class="sub" ?hidden=${!note}>${note}</div>
+            <div class="name">${f}</div>
+            <div class="sub" ?hidden=${!v}>${v}</div>
           </div>
         </div>
         <input
@@ -12018,32 +2252,22 @@
           min="1"
           max="100"
           step="1"
-          ?hidden=${!dimmable}
-          ?disabled=${unavailable}
-          aria-label=${t3("state_brightness_of_name", this._hass, { name })}
-          aria-valuetext=${unavailable ? t3("state_unavailable", this._hass) : shownOn ? `${sliderPct}%` : t3("state_off", this._hass)}
-          value=${sliderVal != null ? String(sliderVal) : A}
-          .value=${sliderVal != null ? l3(String(sliderVal)) : A}
-          style=${`--pct: ${sliderPct}%`}
+          ?hidden=${!m}
+          ?disabled=${n}
+          aria-label=${u("state_brightness_of_name",this._hass,{name:f})}
+          aria-valuetext=${n?u("state_unavailable",this._hass):h?`${E}%`:u("state_off",this._hass)}
+          value=${C!=null?String(C):x}
+          .value=${C!=null?U(String(C)):x}
+          style=${`--pct: ${E}%`}
           @input=${this._onSliderInput}
           @change=${this._onSliderChange}
         />
       </div>
-    `;
-    }
-  };
-
-  // frontend/src/light-tile.ts
-  var ScenicZhaLightTile = class extends ScenicZhaLightBarBase {
-    static styles = [
-      TACTILE_CSS,
-      ICON_BADGE_CSS,
-      FOCUS_CSS,
-      i`
+    `}};var Ii=class extends yt{static styles=[ae,be,zt,L`
       :host {
         display: block;
         height: 100%;
-        --light-rgb: ${r(AMBER.join(", "))};
+        --light-rgb: ${we(V.join(", "))};
       }
       /* Matches scene and remote cards: centered circular light bubble toggle above
          single-line name & state, with unbroken full-card brightness fill. */
@@ -12253,254 +2477,52 @@
           var(--tt-rim),
           0 12px 28px -8px rgba(0, 0, 0, 0.45);
       }
-    `
-    ];
-    _drag;
-    _pct;
-    _wiredCard;
-    constructor() {
-      super();
-      this._drag = null;
-      this._pct = 0;
-      this._wiredCard = null;
-    }
-    _activeScene() {
-      return lampScene(this._barConfig.entity);
-    }
-    setConfig(config) {
-      this._clearDragTimer();
-      if (this._drag?.parent) this._drag.parent._lock = false;
-      this._drag = null;
-      super.setConfig(config);
-    }
-    _clearDragTimer() {
-      if (this._drag?.timer != null) clearTimeout(this._drag.timer);
-      if (this._drag) this._drag.timer = null;
-    }
-    disconnectedCallback() {
-      this._clearDragTimer();
-      if (this._drag?.parent) this._drag.parent._lock = false;
-      this._drag = null;
-      super.disconnectedCallback();
-    }
-    // Up or down sets the brightness, with the fill following. Touch waits for
-    // PICK_UP_MS before locking so vertical/horizontal scroll wins on a swipe;
-    // mouse locks after 8 px of vertical movement.
-    _wireDrag(card) {
-      const lockDrag = (d3) => {
-        d3.timer = null;
-        d3.locked = true;
-        try {
-          card.setPointerCapture(d3.id);
-        } catch {
-        }
-        d3.parent = this.parentElement;
-        if (d3.parent) d3.parent._lock = true;
-      };
-      card.addEventListener("pointerdown", (ev) => {
-        if (this._barConfig.plug) return;
-        const id = this._barConfig.entity;
-        const target = ev.target;
-        if (this._drag || this.hasAttribute("editing") || ev.button !== 0 || target?.closest(".light, .sr-dim") || card.classList.contains("unavailable") || !this._memberDimmable(id, this._hass?.states[id])) {
-          return;
-        }
-        const d3 = {
-          id: ev.pointerId,
-          touch: ev.pointerType === "touch",
-          x: ev.clientX,
-          y: ev.clientY,
-          h: card.getBoundingClientRect().height,
-          start: this._pct || 0,
-          locked: false,
-          timer: null
-        };
-        if (d3.touch) {
-          d3.timer = setTimeout(() => {
-            if (this._drag === d3) lockDrag(d3);
-          }, PICK_UP_MS);
-        }
-        this._drag = d3;
-      });
-      card.addEventListener(
-        "touchmove",
-        (ev) => {
-          if (this._drag?.locked) ev.preventDefault();
-        },
-        { passive: false }
-      );
-      card.addEventListener("contextmenu", (ev) => {
-        if (this._drag?.locked) ev.preventDefault();
-      });
-      card.addEventListener("pointermove", (ev) => {
-        const d3 = this._drag;
-        if (!d3 || ev.pointerId !== d3.id) return;
-        const dx = ev.clientX - d3.x;
-        const dy = ev.clientY - d3.y;
-        if (!d3.locked) {
-          if (Math.hypot(dx, dy) < 8) return;
-          if (d3.touch) {
-            if (d3.timer != null) clearTimeout(d3.timer);
-            this._drag = null;
-            return;
-          }
-          if (Math.abs(dx) >= Math.abs(dy)) {
-            this._drag = null;
-            return;
-          }
-          lockDrag(d3);
-        }
-        this._dragging = Math.max(1, Math.min(100, Math.round(d3.start - dy / d3.h * 100)));
-      });
-      const end = (ev) => {
-        const d3 = this._drag;
-        if (!d3 || ev.pointerId !== d3.id) return;
-        if (d3.timer != null) clearTimeout(d3.timer);
-        this._drag = null;
-        if (!d3.locked) return;
-        if (d3.parent) d3.parent._lock = false;
-        const pct = this._dragging;
-        this._dragging = null;
-        if (pct == null) return;
-        const stop = (e5) => e5.stopImmediatePropagation();
-        card.addEventListener("click", stop, { capture: true, once: true });
-        setTimeout(() => card.removeEventListener("click", stop, true), 0);
-        if (ev.type === "pointerup" && this._hass) this._applyBrightness(pct);
-      };
-      card.addEventListener("pointerup", end);
-      card.addEventListener("pointercancel", end);
-    }
-    _onLightClick(ev) {
-      ev.stopPropagation();
-      const s4 = this._viewState;
-      if (this.hasAttribute("editing") || s4?.unavailable) return;
-      this._toggle();
-    }
-    _openTile() {
-      if (this.hasAttribute("editing")) return;
-      const cfg = this._barConfig;
-      if (cfg.plug) {
-        this.dispatchEvent(
-          new CustomEvent("hass-more-info", {
-            bubbles: true,
-            composed: true,
-            detail: { entityId: cfg.entity }
-          })
-        );
-        return;
-      }
-      this.dispatchEvent(
-        new CustomEvent("scenic-zha-open-light", {
-          bubbles: true,
-          composed: true,
-          detail: { entity_id: cfg.entity }
-        })
-      );
-    }
-    _onMetaClick(ev) {
-      ev.stopPropagation();
-      this._openTile();
-    }
-    _onCardClick(ev) {
-      const target = ev.target;
-      if (target?.closest(".light, .sr-dim")) return;
-      ev.stopPropagation();
-      this._openTile();
-    }
-    _onSrDimKeyDown(ev) {
-      if (ev.key === "ArrowUp" || ev.key === "ArrowRight" || ev.key === "ArrowDown" || ev.key === "ArrowLeft" || ev.key === "PageUp" || ev.key === "PageDown" || ev.key === "Home" || ev.key === "End") {
-        ev.stopPropagation();
-      }
-    }
-    updated(changed) {
-      super.updated(changed);
-      const card = this.renderRoot.querySelector(".lt");
-      if (card && card !== this._wiredCard) {
-        this._wiredCard = card;
-        this._wireDrag(card);
-      }
-    }
-    render() {
-      if (!this._config) return A;
-      const cfg = this._barConfig;
-      const s4 = this._viewState ?? this._reconcileAndBuildState();
-      const { entityState, unavailable, unresponsive, actualOn, pending, dragged, pct, shownOn, rgb, name, icon } = s4;
-      const plug = Boolean(cfg.plug);
-      const dimmable = !plug && this._memberDimmable(cfg.entity, entityState);
-      const level = dimmable ? dragged ?? pct : 0;
-      this._pct = actualOn ? pct : 0;
-      const sliderPct = this._dragging != null && !unavailable ? this._dragging : unavailable ? 0 : dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
-      const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
-      const stateText = unavailable ? unresponsive ? t3("state_not_responding", this._hass) : t3("state_unavailable", this._hass) : !shownOn ? t3("state_off", this._hass) : level ? `${level}%` : t3("state_on", this._hass);
-      const cardClasses = [
-        "lt",
-        plug ? "plug" : "",
-        dimmable ? "dim" : "",
-        shownOn ? "on" : "",
-        unavailable ? "unavailable" : "",
-        this._dragging != null ? "adj" : ""
-      ].filter(Boolean).join(" ");
-      const cardStyles = {
-        "--light-rgb": rgb.join(", "),
-        "--bulb-ink": inkFor(rgb),
-        "--lvl-f": String((level ? Math.max(4, level) : 100) / 100)
-      };
-      return b2`
-      <div class=${cardClasses} style=${o5(cardStyles)} @click=${this._onCardClick}>
+    `];_drag;_pct;_wiredCard;constructor(){super(),this._drag=null,this._pct=0,this._wiredCard=null}_activeScene(){return mt(this._barConfig.entity)}setConfig(e){this._clearDragTimer(),this._drag?.parent&&(this._drag.parent._lock=!1),this._drag=null,super.setConfig(e)}_clearDragTimer(){this._drag?.timer!=null&&clearTimeout(this._drag.timer),this._drag&&(this._drag.timer=null)}disconnectedCallback(){this._clearDragTimer(),this._drag?.parent&&(this._drag.parent._lock=!1),this._drag=null,super.disconnectedCallback()}_wireDrag(e){let t=s=>{s.timer=null,s.locked=!0;try{e.setPointerCapture(s.id)}catch{}s.parent=this.parentElement,s.parent&&(s.parent._lock=!0)};e.addEventListener("pointerdown",s=>{if(this._barConfig.plug)return;let r=this._barConfig.entity,o=s.target;if(this._drag||this.hasAttribute("editing")||s.button!==0||o?.closest(".light, .sr-dim")||e.classList.contains("unavailable")||!this._memberDimmable(r,this._hass?.states[r]))return;let l={id:s.pointerId,touch:s.pointerType==="touch",x:s.clientX,y:s.clientY,h:e.getBoundingClientRect().height,start:this._pct||0,locked:!1,timer:null};l.touch&&(l.timer=setTimeout(()=>{this._drag===l&&t(l)},250)),this._drag=l}),e.addEventListener("touchmove",s=>{this._drag?.locked&&s.preventDefault()},{passive:!1}),e.addEventListener("contextmenu",s=>{this._drag?.locked&&s.preventDefault()}),e.addEventListener("pointermove",s=>{let r=this._drag;if(!r||s.pointerId!==r.id)return;let o=s.clientX-r.x,l=s.clientY-r.y;if(!r.locked){if(Math.hypot(o,l)<8)return;if(r.touch){r.timer!=null&&clearTimeout(r.timer),this._drag=null;return}if(Math.abs(o)>=Math.abs(l)){this._drag=null;return}t(r)}this._dragging=Math.max(1,Math.min(100,Math.round(r.start-l/r.h*100)))});let n=s=>{let r=this._drag;if(!r||s.pointerId!==r.id||(r.timer!=null&&clearTimeout(r.timer),this._drag=null,!r.locked))return;r.parent&&(r.parent._lock=!1);let o=this._dragging;if(this._dragging=null,o==null)return;let l=a=>a.stopImmediatePropagation();e.addEventListener("click",l,{capture:!0,once:!0}),setTimeout(()=>e.removeEventListener("click",l,!0),0),s.type==="pointerup"&&this._hass&&this._applyBrightness(o)};e.addEventListener("pointerup",n),e.addEventListener("pointercancel",n)}_onLightClick(e){e.stopPropagation();let t=this._viewState;this.hasAttribute("editing")||t?.unavailable||this._toggle()}_openTile(){if(this.hasAttribute("editing"))return;let e=this._barConfig;if(e.plug){this.dispatchEvent(new CustomEvent("hass-more-info",{bubbles:!0,composed:!0,detail:{entityId:e.entity}}));return}this.dispatchEvent(new CustomEvent("scenic-zha-open-light",{bubbles:!0,composed:!0,detail:{entity_id:e.entity}}))}_onMetaClick(e){e.stopPropagation(),this._openTile()}_onCardClick(e){e.target?.closest(".light, .sr-dim")||(e.stopPropagation(),this._openTile())}_onSrDimKeyDown(e){(e.key==="ArrowUp"||e.key==="ArrowRight"||e.key==="ArrowDown"||e.key==="ArrowLeft"||e.key==="PageUp"||e.key==="PageDown"||e.key==="Home"||e.key==="End")&&e.stopPropagation()}updated(e){super.updated(e);let t=this.renderRoot.querySelector(".lt");t&&t!==this._wiredCard&&(this._wiredCard=t,this._wireDrag(t))}render(){if(!this._config)return x;let e=this._barConfig,t=this._viewState??this._reconcileAndBuildState(),{entityState:n,unavailable:s,unresponsive:r,actualOn:o,pending:l,dragged:a,pct:c,shownOn:d,rgb:h,name:p,icon:m}=t,f=!!e.plug,_=!f&&this._memberDimmable(e.entity,n),b=_?a??c:0;this._pct=o?c:0;let g=this._dragging!=null&&!s?this._dragging:s?0:a??(l?.on===!1?0:o?c:0),v=this._dragging!=null&&!s?null:g||1,E=s?r?u("state_not_responding",this._hass):u("state_unavailable",this._hass):d?b?`${b}%`:u("state_on",this._hass):u("state_off",this._hass),C=["lt",f?"plug":"",_?"dim":"",d?"on":"",s?"unavailable":"",this._dragging!=null?"adj":""].filter(Boolean).join(" "),$={"--light-rgb":h.join(", "),"--bulb-ink":Be(h),"--lvl-f":String((b?Math.max(4,b):100)/100)};return y`
+      <div class=${C} style=${j($)} @click=${this._onCardClick}>
         <span class="lv"></span>
         <button
           type="button"
           class="badge bulb light"
-          ?disabled=${unavailable}
-          aria-pressed=${String(shownOn)}
-          aria-label=${t3("state_toggle_name", this._hass, { name })}
+          ?disabled=${s}
+          aria-pressed=${String(d)}
+          aria-label=${u("state_toggle_name",this._hass,{name:p})}
           @click=${this._onLightClick}
         >
-          <ha-icon class="lamp-ic" icon=${icon}></ha-icon>
+          <ha-icon class="lamp-ic" icon=${m}></ha-icon>
         </button>
         <button
           type="button"
           class="meta"
-          aria-label=${t3("state_open_name", this._hass, { name })}
+          aria-label=${u("state_open_name",this._hass,{name:p})}
           @click=${this._onMetaClick}
         >
-          <span class="name">${name}</span>
-          <span class="state">${stateText}</span>
+          <span class="name">${p}</span>
+          <span class="state">${E}</span>
         </button>
-        ${dimmable && !unavailable ? b2`
+        ${_&&!s?y`
               <input
                 type="range"
                 class="sr-dim"
                 min="1"
                 max="100"
                 step="1"
-                value=${sliderVal != null ? String(sliderVal) : A}
-                .value=${sliderVal != null ? l3(String(sliderVal)) : A}
-                aria-label=${t3("state_brightness_of_name", this._hass, { name })}
-                aria-valuetext=${shownOn ? `${sliderPct}%` : t3("state_off", this._hass)}
+                value=${v!=null?String(v):x}
+                .value=${v!=null?U(String(v)):x}
+                aria-label=${u("state_brightness_of_name",this._hass,{name:p})}
+                aria-valuetext=${d?`${g}%`:u("state_off",this._hass)}
                 @input=${this._onSliderInput}
                 @change=${this._onSliderChange}
                 @keydown=${this._onSrDimKeyDown}
-                @click=${(e5) => e5.stopPropagation()}
-                @pointerdown=${(e5) => e5.stopPropagation()}
+                @click=${A=>A.stopPropagation()}
+                @pointerdown=${A=>A.stopPropagation()}
               />
-            ` : A}
+            `:x}
         <slot></slot>
       </div>
-    `;
-    }
-  };
-
-  // frontend/src/room-tile.ts
-  var ScenicZhaRoomTile = class extends ScenicZhaLightBarBase {
-    static styles = [
-      TACTILE_CSS,
-      ICON_BADGE_CSS,
-      SLIDER_CSS,
-      TILE_CSS,
-      i`
+    `}};var Oi=class extends yt{static styles=[ae,be,Nt,_n,L`
       :host {
         display: block;
-        --light-rgb: ${r(AMBER.join(", "))};
+        --light-rgb: ${we(V.join(", "))};
         --bar-h: 22px;
         --bar-r: 4px;
         --thumb-sz: 18px;
@@ -12551,97 +2573,32 @@
         --bar-h: 22px;
         margin-top: 6px;
       }
-    `,
-      THIN_SLIDER_CSS,
-      i`
+    `,_i,L`
       [hidden] {
         display: none !important;
       }
-    `
-    ];
-    _onLightClick(ev) {
-      ev.stopPropagation();
-      const s4 = this._viewState;
-      if (!s4?.unavailable) this._toggle();
-    }
-    _openRoom() {
-      this.dispatchEvent(
-        new CustomEvent("scenic-zha-open", {
-          bubbles: true,
-          composed: true,
-          detail: { kind: "room", id: this._barConfig.zone_id }
-        })
-      );
-    }
-    _onOpenClick(ev) {
-      ev.stopPropagation();
-      this._openRoom();
-    }
-    _onCardClick(ev) {
-      const target = ev.target;
-      if (target?.closest(".light") || target?.closest("input")) return;
-      ev.stopPropagation();
-      this._openRoom();
-    }
-    _onSliderClick(ev) {
-      ev.stopPropagation();
-    }
-    render() {
-      if (!this._config) return A;
-      const cfg = this._barConfig;
-      const s4 = this._viewState ?? this._reconcileAndBuildState();
-      const {
-        unavailable,
-        actualOn,
-        pending,
-        dragged,
-        pct,
-        shownOn,
-        rgb,
-        dimmable,
-        name,
-        icon,
-        tint,
-        sliderFill
-      } = s4;
-      const sliderPct = this._dragging != null && !unavailable ? this._dragging : unavailable ? 0 : dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0);
-      const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
-      const subText = roomTileSubtitle(s4, { house: Boolean(cfg.umbrella), lang: this._hass });
-      const cardClasses = [
-        "tl",
-        shownOn ? "on" : "",
-        unavailable ? "unavailable" : "",
-        this._dragging != null ? "adj" : "",
-        !dimmable ? "plain" : ""
-      ].filter(Boolean).join(" ");
-      const cardStyles = {
-        "--light-rgb": rgb.join(", "),
-        "--bulb-ink": inkFor(rgb),
-        "--slider-fill": sliderFill,
-        "--tint": tint
-      };
-      return b2`
-      <div class=${cardClasses} style=${o5(cardStyles)} @click=${this._onCardClick}>
+    `];_onLightClick(e){e.stopPropagation(),this._viewState?.unavailable||this._toggle()}_openRoom(){this.dispatchEvent(new CustomEvent("scenic-zha-open",{bubbles:!0,composed:!0,detail:{kind:"room",id:this._barConfig.zone_id}}))}_onOpenClick(e){e.stopPropagation(),this._openRoom()}_onCardClick(e){let t=e.target;t?.closest(".light")||t?.closest("input")||(e.stopPropagation(),this._openRoom())}_onSliderClick(e){e.stopPropagation()}render(){if(!this._config)return x;let e=this._barConfig,t=this._viewState??this._reconcileAndBuildState(),{unavailable:n,actualOn:s,pending:r,dragged:o,pct:l,shownOn:a,rgb:c,dimmable:d,name:h,icon:p,tint:m,sliderFill:f}=t,_=this._dragging!=null&&!n?this._dragging:n?0:o??(r?.on===!1?0:s?l:0),b=this._dragging!=null&&!n?null:_||1,g=As(t,{house:!!e.umbrella,lang:this._hass}),v=["tl",a?"on":"",n?"unavailable":"",this._dragging!=null?"adj":"",d?"":"plain"].filter(Boolean).join(" "),E={"--light-rgb":c.join(", "),"--bulb-ink":Be(c),"--slider-fill":f,"--tint":m};return y`
+      <div class=${v} style=${j(E)} @click=${this._onCardClick}>
         <div class="top">
           <button
             type="button"
             class="badge light"
-            ?disabled=${unavailable}
-            aria-pressed=${String(shownOn)}
-            aria-label=${t3("state_toggle_name", this._hass, { name })}
+            ?disabled=${n}
+            aria-pressed=${String(a)}
+            aria-label=${u("state_toggle_name",this._hass,{name:h})}
             @click=${this._onLightClick}
           >
-            <ha-icon class="room-ic" icon=${icon}></ha-icon>
+            <ha-icon class="room-ic" icon=${p}></ha-icon>
           </button>
           <button
             type="button"
             class="open"
-            aria-label=${t3("state_open_name", this._hass, { name })}
+            aria-label=${u("state_open_name",this._hass,{name:h})}
             @click=${this._onOpenClick}
           >
             <span class="meta">
-              <span class="name">${name}</span>
-              <span class="sub">${subText}</span>
+              <span class="name">${h}</span>
+              <span class="sub">${g}</span>
             </span>
           </button>
         </div>
@@ -12650,27 +2607,19 @@
           min="1"
           max="100"
           step="1"
-          ?hidden=${!dimmable}
-          ?disabled=${unavailable}
-          aria-label=${t3("state_brightness_of_name", this._hass, { name })}
-          aria-valuetext=${unavailable ? t3("state_unavailable", this._hass) : shownOn ? `${sliderPct}%` : t3("state_off", this._hass)}
-          value=${sliderVal != null ? String(sliderVal) : A}
-          .value=${sliderVal != null ? l3(String(sliderVal)) : A}
-          style=${`--pct: ${sliderPct}%`}
+          ?hidden=${!d}
+          ?disabled=${n}
+          aria-label=${u("state_brightness_of_name",this._hass,{name:h})}
+          aria-valuetext=${n?u("state_unavailable",this._hass):a?`${_}%`:u("state_off",this._hass)}
+          value=${b!=null?String(b):x}
+          .value=${b!=null?U(String(b)):x}
+          style=${`--pct: ${_}%`}
           @click=${this._onSliderClick}
           @input=${this._onSliderInput}
           @change=${this._onSliderChange}
         />
       </div>
-    `;
-    }
-  };
-
-  // frontend/src/scene-tile.ts
-  var ScenicZhaSceneTile = class extends ScenicZhaCard {
-    static styles = [
-      TACTILE_CSS,
-      i`
+    `}};var Ki=class extends ue{static styles=[ae,L`
       :host {
         display: block;
         height: 100%;
@@ -12963,368 +2912,44 @@
           font-size: 10.5px;
         }
       }
-    `
-    ];
-    static properties = {
-      _scene: { state: true },
-      _pickedActive: { state: true },
-      _imgFailed: { state: true },
-      _imgReady: { state: true },
-      _pendingPaused: { state: true }
-    };
-    _imgUrl;
-    _picked;
-    _pickedToken;
-    _pickedKey;
-    _sceneKey;
-    constructor() {
-      super();
-      this._scene = null;
-      this._pickedActive = false;
-      this._imgFailed = false;
-      this._imgReady = false;
-      this._pendingPaused = null;
-      this._imgUrl = null;
-      this._picked = null;
-      this._pickedToken = null;
-      this._pickedKey = null;
-      this._sceneKey = null;
-    }
-    get _tileConfig() {
-      return this._config;
-    }
-    _validate(config) {
-      const cfg = config;
-      if (!cfg?.scene || typeof cfg.scene.key !== "string" || !cfg.scene.key) {
-        throw new Error("scene with key is required");
-      }
-      const nextScene = {
-        ...cfg.scene,
-        name: cfg.scene.name || cfg.scene.key
-      };
-      const nextUrl = sceneImageUrl(nextScene);
-      if (nextUrl !== this._imgUrl) {
-        this._imgUrl = nextUrl;
-        this._imgFailed = false;
-        this._imgReady = Boolean(nextUrl && decodedSceneImages.has(nextUrl));
-      }
-      this._scene = nextScene;
-    }
-    getCardSize() {
-      return 2;
-    }
-    get scene() {
-      return this._scene;
-    }
-    // The lamp this tile starts the scene on (ScenicZhaLightPicker), or null for the room.
-    get _lamp() {
-      return this._tileConfig?.target?.kind === "lamp" ? this._tileConfig.target.entity_id : null;
-    }
-    connectedCallback() {
-      super.connectedCallback();
-      sceneTiles.add(this);
-    }
-    disconnectedCallback() {
-      super.disconnectedCallback();
-      queueMicrotask(() => {
-        if (!this.isConnected) {
-          sceneTiles.delete(this);
-          this._settle();
-        }
-      });
-    }
-    refreshShared() {
-      this._pendingPaused = null;
-      this.requestUpdate();
-    }
-    _update() {
-      this.requestUpdate();
-    }
-    _onHass(_hass, _prev) {
-      this._pendingPaused = null;
-    }
-    _watching() {
-      const cfg = this._tileConfig;
-      if (!cfg) return [];
-      return [
-        ...new Set(
-          [
-            cfg.select_entity_id,
-            cfg.room_light,
-            cfg.dynamic_switch,
-            this._lamp,
-            ...Array.isArray(cfg.member_entities) ? cfg.member_entities : []
-          ].filter((id) => Boolean(id))
-        )
-      ];
-    }
-    _unavailable() {
-      const cfg = this._tileConfig;
-      if (!cfg || !this._hass) return false;
-      const lamp = this._lamp;
-      if (lamp) return isLightOffline(lamp, this._hass.states[lamp]);
-      const members = Array.isArray(cfg.member_entities) && cfg.member_entities.length ? cfg.member_entities : null;
-      if (members && members.every((id) => isLightOffline(id, this._hass?.states[id]))) return true;
-      const light = cfg.room_light;
-      if (!light) return false;
-      return members ? isStateUnavailable(this._hass.states[light]) : isLightOffline(light, this._hass.states[light]);
-    }
-    // Running: the room's select shows this scene and the room is on, or the lamp's own scene is this one and it is on.
-    _marked() {
-      const cfg = this._tileConfig;
-      const scene = this._scene;
-      if (!cfg || !scene || !this._hass || this._unavailable()) return false;
-      const lamp = this._lamp;
-      if (lamp) {
-        return shared.data?.lamp_scenes?.[lamp]?.key === scene.key && this._hass.states[lamp]?.state === "on";
-      }
-      const id = cfg.select_entity_id;
-      const st = id ? this._hass.states[id] : void 0;
-      const light = cfg.room_light;
-      return Boolean(
-        st && !isStateUnavailable(st) && st.state === scene.name && (!light || this._hass.states[light]?.state === "on")
-      );
-    }
-    // Pause or play: the zone's dynamic switch for a room, the lamp's own scene in ScenicZhaLightPicker.
-    // Returns whether the scene is paused now, or null when there is nothing to pause.
-    _paused() {
-      const cfg = this._tileConfig;
-      const scene = this._scene;
-      if (!cfg || !scene) return null;
-      const dynamic = isDynamicScene(scene);
-      if (!dynamic || !this._hass) return null;
-      if (this._lamp) {
-        const own = shared.data?.lamp_scenes?.[this._lamp];
-        return own?.can_pause ? Boolean(own.paused) : null;
-      }
-      const st = cfg.dynamic_switch ? this._hass.states[cfg.dynamic_switch]?.state : void 0;
-      return st === "on" || st === "off" ? st === "off" : null;
-    }
-    _onPauseClick(ev) {
-      ev.stopPropagation();
-      this._pause();
-    }
-    _pause() {
-      const cfg = this._tileConfig;
-      if (!cfg || !this._hass || this._unavailable()) return;
-      const paused = this._paused();
-      if (paused === null) return;
-      this._pendingPaused = !paused;
-      const lamp = this._lamp;
-      const done = lamp ? this._hass.callWS({
-        type: `${DOMAIN}/set_playing`,
-        zone_id: String(cfg.zone_id ?? ""),
-        entity_id: lamp,
-        playing: paused
-      }) : cfg.dynamic_switch ? this._hass.callService("switch", paused ? "turn_on" : "turn_off", {}, { entity_id: cfg.dynamic_switch }) : null;
-      if (done) {
-        catchToast(done, (err) => {
-          this._pendingPaused = null;
-          if (lamp && isDeliveryError(err) && this._hass) {
-            markLightUnresponsive(this._hass, lamp, { report: false });
-          } else {
-            this.requestUpdate();
-          }
-        });
-      }
-    }
-    _onMainClick(ev) {
-      ev.stopPropagation();
-      this._press();
-    }
-    _onCardClick(ev) {
-      const target = ev.target;
-      if (target?.closest(".pp")) return;
-      ev.stopPropagation();
-      this._press();
-    }
-    _press() {
-      const cfg = this._tileConfig;
-      const scene = this._scene;
-      if (!cfg || !scene || !this._hass || this.hasAttribute("editing") || this._unavailable()) return;
-      const lamp = this._lamp;
-      const members = Array.isArray(cfg.member_entities) ? cfg.member_entities : null;
-      const singleTarget = lamp || (members?.length === 1 ? members[0] : null);
-      const key = lamp || String(cfg.zone_id ?? cfg.select_entity_id ?? "");
-      const last = pickedTiles.get(key);
-      if (last && last !== this) {
-        last._settle(false);
-        last._update();
-      }
-      this._pickedKey = key;
-      pickedTiles.set(key, this);
-      if (this._picked != null) clearTimeout(this._picked);
-      const token = this._pickedToken = {};
-      this._pickedActive = true;
-      this._picked = setTimeout(() => {
-        this._settle();
-        this.requestUpdate();
-      }, PENDING_MS);
-      const call = lamp ? this._hass.callWS({
-        type: `${DOMAIN}/start_lamp_scene`,
-        zone_id: String(cfg.zone_id ?? ""),
-        entity_id: lamp,
-        scene_key: scene.key
-      }) : scene.scene_entity_id ? this._hass.callService("scene", "turn_on", {}, { entity_id: scene.scene_entity_id }) : cfg.select_entity_id ? this._hass.callService("select", "select_option", { option: scene.name }, { entity_id: cfg.select_entity_id }) : null;
-      if (call) {
-        catchToast(call, (err) => {
-          if (this._pickedToken === token) this._settle();
-          if (singleTarget && isDeliveryError(err) && this._hass) {
-            markLightUnresponsive(this._hass, singleTarget, { report: false });
-          } else {
-            this.requestUpdate();
-          }
-        });
-      }
-      this.requestUpdate();
-      refreshBars(key);
-    }
-    _settle(notify = true) {
-      if (this._picked != null) clearTimeout(this._picked);
-      this._picked = null;
-      this._pickedToken = null;
-      this._pickedActive = false;
-      const key = this._pickedKey;
-      if (key && pickedTiles.get(key) === this) {
-        pickedTiles.delete(key);
-        if (notify) refreshBars(key);
-      }
-    }
-    _onImgLoad() {
-      if (!this._imgUrl) return;
-      decodedSceneImages.add(this._imgUrl);
-      this._imgReady = true;
-    }
-    _onImgError() {
-      if (!this._imgUrl) return;
-      this._imgFailed = true;
-    }
-    willUpdate(_changed) {
-      if (!this._scene || !this._hass) return;
-      const unavailable = this._unavailable();
-      if (unavailable) this._settle();
-      const actual = this._marked();
-      if (actual) this._settle();
-    }
-    updated(_changed) {
-      if (this._imgUrl && !this._imgFailed && !this._imgReady) {
-        const img = this.renderRoot.querySelector(".photo");
-        if (img?.complete && img.naturalWidth > 0) {
-          decodedSceneImages.add(this._imgUrl);
-          this._imgReady = true;
-        }
-      }
-    }
-    render() {
-      const cfg = this._tileConfig;
-      const scene = this._scene;
-      if (!cfg || !scene) return A;
-      const rgbs = sceneColours(scene);
-      const raw = scene.kind === "effect";
-      const bri = sceneBri(scene);
-      const look = sceneLook(rgbs, { raw, bri });
-      const hasHass = Boolean(this._hass);
-      const unavailable = hasHass ? this._unavailable() : false;
-      const actual = hasHass ? this._marked() : false;
-      const marked = hasHass && !unavailable && (actual || this._pickedActive);
-      let step = "";
-      if (hasHass && scene.kind === "smart") {
-        const id = cfg.select_entity_id;
-        const st = id ? this._hass?.states[id] : void 0;
-        const slotAttr = typeof st?.attributes?.smart_scene_slot === "string" ? st.attributes.smart_scene_slot : "";
-        step = scene.slot_label || (actual ? slotAttr : "") || "";
-      }
-      const rawPaused = !hasHass || unavailable ? null : this._paused();
-      const paused = rawPaused === null ? null : this._pendingPaused ?? rawPaused;
-      const ppLabel = paused === null ? "" : paused ? t3("scene_play", this._hass) : t3("scene_pause", this._hass);
-      const ppIcon = paused ? "mdi:play" : "mdi:pause";
-      const showImg = Boolean(this._imgUrl && !this._imgFailed);
-      const imgReady = showImg && (this._imgReady || (this._imgUrl ? decodedSceneImages.has(this._imgUrl) : false));
-      const iconName = showImg ? null : sceneIcon(scene);
-      const editing = this.hasAttribute("editing");
-      const title = unavailable ? t3("scene_title_unavailable", this._hass, { name: scene.name }) : marked ? t3("scene_title_current", this._hass, { name: scene.name }) : scene.name;
-      const cardClasses = [
-        "t",
-        marked ? "run" : "",
-        unavailable ? "unavailable" : "",
-        showImg ? "img" : "",
-        step ? "step" : "",
-        paused !== null ? "dyn" : ""
-      ].filter(Boolean).join(" ");
-      return b2`
-      <div class=${cardClasses} style=${o5(look)} @click=${this._onCardClick}>
+    `];static properties={_scene:{state:!0},_pickedActive:{state:!0},_imgFailed:{state:!0},_imgReady:{state:!0},_pendingPaused:{state:!0}};_imgUrl;_picked;_pickedToken;_pickedKey;_sceneKey;constructor(){super(),this._scene=null,this._pickedActive=!1,this._imgFailed=!1,this._imgReady=!1,this._pendingPaused=null,this._imgUrl=null,this._picked=null,this._pickedToken=null,this._pickedKey=null,this._sceneKey=null}get _tileConfig(){return this._config}_validate(e){let t=e;if(!t?.scene||typeof t.scene.key!="string"||!t.scene.key)throw new Error("scene with key is required");let n={...t.scene,name:t.scene.name||t.scene.key},s=$e(n);s!==this._imgUrl&&(this._imgUrl=s,this._imgFailed=!1,this._imgReady=!!(s&&J.has(s))),this._scene=n}getCardSize(){return 2}get scene(){return this._scene}get _lamp(){return this._tileConfig?.target?.kind==="lamp"?this._tileConfig.target.entity_id:null}connectedCallback(){super.connectedCallback(),cn.add(this)}disconnectedCallback(){super.disconnectedCallback(),queueMicrotask(()=>{this.isConnected||(cn.delete(this),this._settle())})}refreshShared(){this._pendingPaused=null,this.requestUpdate()}_update(){this.requestUpdate()}_onHass(e,t){this._pendingPaused=null}_watching(){let e=this._tileConfig;return e?[...new Set([e.select_entity_id,e.room_light,e.dynamic_switch,this._lamp,...Array.isArray(e.member_entities)?e.member_entities:[]].filter(t=>!!t))]:[]}_unavailable(){let e=this._tileConfig;if(!e||!this._hass)return!1;let t=this._lamp;if(t)return Ae(t,this._hass.states[t]);let n=Array.isArray(e.member_entities)&&e.member_entities.length?e.member_entities:null;if(n&&n.every(r=>Ae(r,this._hass?.states[r])))return!0;let s=e.room_light;return s?n?Q(this._hass.states[s]):Ae(s,this._hass.states[s]):!1}_marked(){let e=this._tileConfig,t=this._scene;if(!e||!t||!this._hass||this._unavailable())return!1;let n=this._lamp;if(n)return S.data?.lamp_scenes?.[n]?.key===t.key&&this._hass.states[n]?.state==="on";let s=e.select_entity_id,r=s?this._hass.states[s]:void 0,o=e.room_light;return!!(r&&!Q(r)&&r.state===t.name&&(!o||this._hass.states[o]?.state==="on"))}_paused(){let e=this._tileConfig,t=this._scene;if(!e||!t||!In(t)||!this._hass)return null;if(this._lamp){let r=S.data?.lamp_scenes?.[this._lamp];return r?.can_pause?!!r.paused:null}let s=e.dynamic_switch?this._hass.states[e.dynamic_switch]?.state:void 0;return s==="on"||s==="off"?s==="off":null}_onPauseClick(e){e.stopPropagation(),this._pause()}_pause(){let e=this._tileConfig;if(!e||!this._hass||this._unavailable())return;let t=this._paused();if(t===null)return;this._pendingPaused=!t;let n=this._lamp,s=n?this._hass.callWS({type:`${P}/set_playing`,zone_id:String(e.zone_id??""),entity_id:n,playing:t}):e.dynamic_switch?this._hass.callService("switch",t?"turn_on":"turn_off",{},{entity_id:e.dynamic_switch}):null;s&&te(s,r=>{this._pendingPaused=null,n&&ge(r)&&this._hass?de(this._hass,n,{report:!1}):this.requestUpdate()})}_onMainClick(e){e.stopPropagation(),this._press()}_onCardClick(e){e.target?.closest(".pp")||(e.stopPropagation(),this._press())}_press(){let e=this._tileConfig,t=this._scene;if(!e||!t||!this._hass||this.hasAttribute("editing")||this._unavailable())return;let n=this._lamp,s=Array.isArray(e.member_entities)?e.member_entities:null,r=n||(s?.length===1?s[0]:null),o=n||String(e.zone_id??e.select_entity_id??""),l=Ne.get(o);l&&l!==this&&(l._settle(!1),l._update()),this._pickedKey=o,Ne.set(o,this),this._picked!=null&&clearTimeout(this._picked);let a=this._pickedToken={};this._pickedActive=!0,this._picked=setTimeout(()=>{this._settle(),this.requestUpdate()},5e3);let c=n?this._hass.callWS({type:`${P}/start_lamp_scene`,zone_id:String(e.zone_id??""),entity_id:n,scene_key:t.key}):t.scene_entity_id?this._hass.callService("scene","turn_on",{},{entity_id:t.scene_entity_id}):e.select_entity_id?this._hass.callService(P,"activate_scene",{scene:t.key},{entity_id:e.select_entity_id}):null;c&&te(c,d=>{this._pickedToken===a&&this._settle(),r&&ge(d)&&this._hass?de(this._hass,r,{report:!1}):this.requestUpdate()}),this.requestUpdate(),bs(o)}_settle(e=!0){this._picked!=null&&clearTimeout(this._picked),this._picked=null,this._pickedToken=null,this._pickedActive=!1;let t=this._pickedKey;t&&Ne.get(t)===this&&(Ne.delete(t),e&&bs(t))}_onImgLoad(){this._imgUrl&&(J.add(this._imgUrl),this._imgReady=!0)}_onImgError(){this._imgUrl&&(this._imgFailed=!0)}willUpdate(e){if(!this._scene||!this._hass)return;this._unavailable()&&this._settle(),this._marked()&&this._settle()}updated(e){if(this._imgUrl&&!this._imgFailed&&!this._imgReady){let t=this.renderRoot.querySelector(".photo");t?.complete&&t.naturalWidth>0&&(J.add(this._imgUrl),this._imgReady=!0)}}render(){let e=this._tileConfig,t=this._scene;if(!e||!t)return x;let n=Te(t),s=t.kind==="effect",r=Et(t),o=Ce(n,{raw:s,bri:r}),l=!!this._hass,a=l?this._unavailable():!1,c=l?this._marked():!1,d=l&&!a&&(c||this._pickedActive),h="";if(l&&t.kind==="smart"){let A=e.select_entity_id,z=A?this._hass?.states[A]:void 0,T=typeof z?.attributes?.smart_scene_slot=="string"?z.attributes.smart_scene_slot:"";h=t.slot_label||(c?T:"")||""}let p=!l||a?null:this._paused(),m=p===null?null:this._pendingPaused??p,f=m===null?"":m?u("scene_play",this._hass):u("scene_pause",this._hass),_=m?"mdi:play":"mdi:pause",b=!!(this._imgUrl&&!this._imgFailed),g=b&&(this._imgReady||(this._imgUrl?J.has(this._imgUrl):!1)),v=b?null:Ct(t),E=this.hasAttribute("editing"),C=a?u("scene_title_unavailable",this._hass,{name:t.name}):d?u("scene_title_current",this._hass,{name:t.name}):t.name,$=["t",d?"run":"",a?"unavailable":"",b?"img":"",h?"step":"",m!==null?"dyn":""].filter(Boolean).join(" ");return y`
+      <div class=${$} style=${j(o)} @click=${this._onCardClick}>
         <button
           type="button"
           class="t-main"
-          ?disabled=${unavailable && !editing}
-          aria-pressed=${String(marked)}
-          title=${title}
+          ?disabled=${a&&!E}
+          aria-pressed=${String(d)}
+          title=${C}
           @click=${this._onMainClick}
         >
           <div class="med">
             <img
-              class=${imgReady ? "photo ready" : "photo"}
+              class=${g?"photo ready":"photo"}
               alt=""
               width="56"
               height="56"
-              ?hidden=${!showImg}
-              src=${showImg && this._imgUrl ? this._imgUrl : A}
+              ?hidden=${!b}
+              src=${b&&this._imgUrl?this._imgUrl:x}
               @load=${this._onImgLoad}
               @error=${this._onImgError}
             />
-            <ha-icon class="icon" icon=${iconName ?? A}></ha-icon>
+            <ha-icon class="icon" icon=${v??x}></ha-icon>
           </div>
           <div class="meta">
-            <span class="name">${scene.name}</span>
-            <span class="now">${step}</span>
+            <span class="name">${t.name}</span>
+            <span class="now">${h}</span>
           </div>
         </button>
         <button
           type="button"
           class="pp"
-          ?disabled=${unavailable}
-          aria-label=${ppLabel || A}
-          title=${ppLabel || A}
+          ?disabled=${a}
+          aria-label=${f||x}
+          title=${f||x}
           @click=${this._onPauseClick}
         >
-          <ha-icon icon=${ppIcon}></ha-icon>
+          <ha-icon icon=${_}></ha-icon>
         </button>
         <slot></slot>
       </div>
-    `;
-    }
-  };
-
-  // frontend/src/index.ts
-  var win = window;
-  win.__scenicZhaStrategy = ScenicZhaStrategy;
-  var elements = [
-    ["ll-strategy-dashboard-scenic-zha", ScenicZhaStrategy],
-    ["scenic-zha-light-card", ScenicZhaLightCard],
-    ["scenic-zha-light-card-editor", ScenicZhaLightCardEditor],
-    ["scenic-zha-light-bar", ScenicZhaLightBar],
-    ["scenic-zha-light-tile", ScenicZhaLightTile],
-    ["scenic-zha-room", ScenicZhaRoom],
-    ["scenic-zha-scene-tile", ScenicZhaSceneTile],
-    ["scenic-zha-app", ScenicZhaApp],
-    ["scenic-zha-room-tile", ScenicZhaRoomTile],
-    ["scenic-zha-routine", ScenicZhaRoutine],
-    ["scenic-zha-sheet", ScenicZhaSheet],
-    ["scenic-zha-light-picker", ScenicZhaLightPicker],
-    ["scenic-zha-scene-editor", ScenicZhaSceneEditor],
-    ["scenic-zha-add-scene", ScenicZhaAddScene]
-  ];
-  for (const [tag, cls] of elements) {
-    if (!customElements.get(tag)) customElements.define(tag, cls);
-  }
-  win.customCards = win.customCards || [];
-  if (!win.customCards.some((c4) => c4.type === "scenic-zha-light-card")) {
-    win.customCards.push({
-      type: "scenic-zha-light-card",
-      name: "Scenic-ZHA Light",
-      description: "One room: on/off, brightness and scenes.",
-      preview: true
-    });
-  }
-  startHaIntegration();
-})();
+    `}};var Cn=window;Cn.__scenicZhaStrategy=pn;var Wa=[["ll-strategy-dashboard-scenic-zha",pn],["scenic-zha-light-card",zi],["scenic-zha-light-card-editor",Di],["scenic-zha-light-bar",Ni],["scenic-zha-light-tile",Ii],["scenic-zha-room",Hi],["scenic-zha-scene-tile",Ki],["scenic-zha-app",Bi],["scenic-zha-room-tile",Oi],["scenic-zha-routine",Li],["scenic-zha-sheet",ui],["scenic-zha-light-picker",Sn],["scenic-zha-scene-editor",Ot],["scenic-zha-add-scene",Kt]];for(let[i,e]of Wa)customElements.get(i)||customElements.define(i,e);Cn.customCards=Cn.customCards||[];Cn.customCards.some(i=>i.type==="scenic-zha-light-card")||Cn.customCards.push({type:"scenic-zha-light-card",name:"Scenic-ZHA Light",description:"One room: on/off, brightness and scenes.",preview:!0});Po();})();

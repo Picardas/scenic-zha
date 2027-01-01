@@ -1,4 +1,16 @@
-import { LitElement, css, html, type CSSResultGroup, type PropertyDeclarations, type PropertyValues, type TemplateResult } from "lit";
+import {
+  LitElement,
+  css,
+  html,
+  nothing,
+  type CSSResultGroup,
+  type PropertyDeclarations,
+  type PropertyValues,
+  type TemplateResult,
+} from "lit";
+import { live } from "lit/directives/live.js";
+import { repeat } from "lit/directives/repeat.js";
+import { styleMap } from "lit/directives/style-map.js";
 import {
   CT_MAX_KELVIN,
   CT_MIN_KELVIN,
@@ -11,7 +23,7 @@ import {
   sceneRgbColors,
   shiftHue,
 } from "./colors.ts";
-import { DOMAIN, mk } from "./constants.ts";
+import { DOMAIN } from "./constants.ts";
 import { t, type TranslationKey } from "./i18n.ts";
 import {
   DEFAULT_SMART_TRANSITION,
@@ -38,10 +50,11 @@ import {
   paletteStopsFromScene,
   parseSlotTime,
   smartFixedMinGapSeconds,
+  smartSlotNominalMinutes,
   smartSlotsFromScene,
   sortSmartSlots,
 } from "./library.ts";
-import { chipButton, confirmAction, openSheet, sheetFooter, textButton } from "./sheet.ts";
+import { confirmAction, openSheet, sheetFooter, textButton } from "./sheet.ts";
 import { shared } from "./state.ts";
 import { activeZoneScene, errorText, findZone, lastSetup, roomSceneKeys, toast, waitForZoneScene } from "./store.ts";
 import { CHIP_CSS, RANGE_SLIDER_CSS } from "./styles.ts";
@@ -61,7 +74,6 @@ import type {
   WsSmartSlot,
   XyTuple,
 } from "./types.ts";
-import { makeRangeSlider } from "./ui.ts";
 
 export type EditorKind = "static" | "dynamic" | "smart" | "effect" | "saved";
 export type EditorMode = "new" | "add" | "edit";
@@ -105,9 +117,22 @@ export interface EffectEditorState {
   xy: XyTuple | null;
 }
 
-interface SlotRowEntry {
+interface SlotRowState {
+  id: number;
   slot: SmartSceneSlot;
-  el: HTMLDivElement;
+  timeText: string;
+  offsetText: string;
+}
+
+interface RangeSliderTemplateOptions {
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  ariaLabel: string;
+  disabled?: boolean;
+  ticks?: number;
+  onInput: (value: number) => void;
 }
 
 type PreviewMessage = {
@@ -134,6 +159,7 @@ class ScenicZhaSceneEditor extends LitElement {
   static override properties: PropertyDeclarations = {
     scope: { state: true },
     busy: { state: true },
+    _rev: { state: true },
   };
 
   static override styles: CSSResultGroup = [
@@ -174,6 +200,8 @@ class ScenicZhaSceneEditor extends LitElement {
                  background: transparent; color: var(--secondary-text-color); cursor: pointer; }
       .seg-btn[aria-checked="true"] { background: var(--card-background-color); color: var(--primary-text-color);
                                       box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16); }
+      .txt-btn { border: 0; background: none; font: inherit; font-weight: 500; font-size: 14px; padding: 8px 12px;
+                 border-radius: 18px; cursor: pointer; color: var(--primary-color); }
       input:disabled { opacity: 0.6; cursor: default; }
       .presets .chip:disabled { opacity: 0.72; cursor: default; }
     `,
@@ -181,6 +209,7 @@ class ScenicZhaSceneEditor extends LitElement {
 
   declare scope: EditorScope;
   declare busy: boolean;
+  declare _rev: number;
 
   hass!: HomeAssistant;
   zid: string;
@@ -226,12 +255,15 @@ class ScenicZhaSceneEditor extends LitElement {
   options: Array<[string, string]>;
   sheetTitle: string;
   saveLabel: string;
-  private _formEl: HTMLDivElement | null;
+  private _slotRows: SlotRowState[];
+  private _nextSlotId: number;
+  private _slotVisualOrder: boolean;
 
   constructor() {
     super();
     this.scope = "zone";
     this.busy = false;
+    this._rev = 0;
     this.zid = "";
     this.scene = null;
     this.back = null;
@@ -283,7 +315,40 @@ class ScenicZhaSceneEditor extends LitElement {
     this.options = [];
     this.sheetTitle = "";
     this.saveLabel = "Save";
-    this._formEl = null;
+    this._slotRows = [];
+    this._nextSlotId = 1;
+    this._slotVisualOrder = false;
+  }
+
+  private _touch(): void {
+    this._rev += 1;
+  }
+
+  private _smartMaxTransition(): number {
+    const gap = smartFixedMinGapSeconds(this.f.slots);
+    return gap == null ? 1800 : Math.min(1800, Math.max(0, gap - 1));
+  }
+
+  private _clampSmartTransition(): void {
+    const maxSec = this._smartMaxTransition();
+    this.f.transition = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
+  }
+
+  private _initSlotRows(slots: SmartSceneSlot[]): void {
+    sortSmartSlots(slots);
+    this._slotVisualOrder = false;
+    this._slotRows = slots.map((slot) => ({
+      id: this._nextSlotId++,
+      slot,
+      timeText: slot.kind === "time" ? formatSlotTime(slot.hour, slot.minute) : "",
+      offsetText: slot.kind === "time" ? "" : String(slot.offset_minutes),
+    }));
+  }
+
+  private _syncSlotRowsOrder(): void {
+    sortSmartSlots(this.f.slots);
+    this._slotRows.sort((a, b) => this.f.slots.indexOf(a.slot) - this.f.slots.indexOf(b.slot));
+    this._slotVisualOrder = false;
   }
 
   configure(
@@ -347,6 +412,8 @@ class ScenicZhaSceneEditor extends LitElement {
     this.selectedStop = 0;
     this._savedOrDeleted = false;
     this._cancelledViaBtn = false;
+    this._slotRows = [];
+    this._slotVisualOrder = false;
 
     const stops = scene ? paletteStopsFromScene(scene) : [];
     const resolvedKind: EditorKind = !scene
@@ -390,15 +457,19 @@ class ScenicZhaSceneEditor extends LitElement {
         this.ct = { kelvin: k, brightness: 75 };
         this.f.colours[0] = { rgb: kelvinToRgb(k) ?? [255, 178, 94], brightness: 75 };
       }
+      this.selectedStop = Math.max(0, Math.min(this.f.colours.length - 1, this.selectedStop));
     }
     if (this.kind === "smart") {
       this.f.slots = scene ? smartSlotsFromScene(scene) : defaultSmartSlots();
+      this._initSlotRows(this.f.slots);
       const transition = scene && "transition" in scene ? scene.transition : undefined;
       this.f.transition =
         typeof transition === "number" ? Math.max(0, Math.min(1800, Math.round(transition))) : DEFAULT_SMART_TRANSITION;
+      this._clampSmartTransition();
     }
     if (this.kind === "effect" && initialLib.length) this._initEffect();
     this._initialSig = this._stateSignature();
+    this._touch();
   }
 
   bindFooter({ buttons, saveBtn, resetBtn = null }: EditorFooterRefs): void {
@@ -440,6 +511,7 @@ class ScenicZhaSceneEditor extends LitElement {
     }
     if (kind === "effect") this._initEffect();
     this._initialSig = this._stateSignature();
+    this._touch();
     return true;
   }
 
@@ -449,15 +521,6 @@ class ScenicZhaSceneEditor extends LitElement {
       clearTimeout(this.timer);
       this.timer = null;
     }
-  }
-
-  protected override render(): TemplateResult {
-    return html`<div class="f"></div>`;
-  }
-
-  protected override firstUpdated(): void {
-    this._formEl = this.renderRoot.querySelector(".f") as HTMLDivElement | null;
-    this.renderForm();
   }
 
   protected override updated(_changed: PropertyValues): void {
@@ -629,430 +692,760 @@ class ScenicZhaSceneEditor extends LitElement {
     }
   }
 
-  renderForm(): void {
-    if (!this._formEl) return;
-    const { f, kind } = this;
-    const row = (label: string, ...kids: Array<Node | string>): HTMLLabelElement =>
-      mk("label", { className: "r" }, mk("span", { textContent: label }), ...kids);
-    const whiteRow = (initialK: number | undefined, onChange: (k: number) => void): HTMLLabelElement => {
-      const clampedK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(initialK ?? 2700)));
-      const readout = mk("span", { className: "val-lbl", textContent: `${clampedK} K` });
-      const { wrap } = makeRangeSlider({
-        min: this.ctMin,
-        max: this.ctMax,
-        step: 100,
-        value: clampedK,
-        ariaLabel: t("editor_white_temp", this.hass),
-        onInput: (k: number) => {
-          onChange(k);
-          readout.textContent = `${k} K`;
-          this.queuePreview();
-        },
-      });
-      return row(t("editor_white", this.hass), wrap, readout);
-    };
-    const select = (
-      items: ReadonlyArray<readonly [string, string]>,
-      value: string,
-      onchange: (val: string) => void,
-      className = "",
-    ): HTMLSelectElement =>
-      mk(
-        "select",
-        {
-          className,
-          onchange: (e: Event) => onchange((e.target as HTMLSelectElement).value),
-        },
-        ...items.map(([v, label]) => mk("option", { value: v, textContent: label, selected: v === value })),
-      );
-    const isGlobal = this.isBuiltinEdit && this.scope === "global";
-    const rows: HTMLElement[] = [
-      row(
-        t("editor_name", this.hass),
-        mk("input", {
-          className: "grow",
-          value: isGlobal ? this.defaultName : f.name,
-          maxLength: 50,
-          autocomplete: "off",
-          disabled: isGlobal,
-          title: isGlobal ? t("editor_builtin_name_hint", this.hass) : "",
-          oninput: (e: Event) => {
-            f.name = (e.target as HTMLInputElement).value;
-            if (this.saveBtn) {
-              this.saveBtn.disabled = this.busy || (this.scope !== "global" && !f.name.trim());
-            }
-          },
-        }),
-      ),
-    ];
-    if (this.zoneLamps.length > 1 && !isGlobal) {
-      const includedCount = this.zoneLamps.filter((l) => !this.excludedLights.has(l.entity_id)).length;
-      const chips = this.zoneLamps.map((lamp) => {
-        const included = !this.excludedLights.has(lamp.entity_id);
-        const chip = chipButton(
-          lamp.name || lamp.entity_id,
-          () => {
-            if (included) {
-              if (includedCount <= 1) return;
-              this.excludedLights.add(lamp.entity_id);
-            } else {
-              this.excludedLights.delete(lamp.entity_id);
-            }
-            this.renderForm();
+  private _renderRangeSlider({
+    min,
+    max,
+    step,
+    value,
+    ariaLabel,
+    disabled = false,
+    ticks = 0,
+    onInput,
+  }: RangeSliderTemplateOptions): TemplateResult {
+    const span = max - min;
+    const frac = span > 0 ? Math.max(0, Math.min(1, (Number(value) - min) / span)) : 0;
+    const activeIdx = ticks >= 2 ? Math.round(frac * (ticks - 1)) : -1;
+    return html`
+      <span
+        class=${ticks >= 2 ? "rng stepped" : "rng"}
+        style=${styleMap({ "--frac": String(frac) })}
+        data-empty=${String(span <= 0 || frac <= 0)}
+        data-full=${String(span > 0 && frac >= 1)}
+        data-disabled=${String(Boolean(disabled))}
+      >
+        <span class="rng-track" aria-hidden="true">
+          <span class="rng-fill"></span>
+          ${ticks >= 2
+            ? html`<span class="rng-ticks">
+                ${Array.from(
+                  { length: ticks },
+                  (_, i) => html`
+                    <span
+                      class="rng-tick"
+                      style=${styleMap({ left: `${(i / (ticks - 1)) * 100}%` })}
+                      data-step=${String(i + 1)}
+                      data-passed=${String(i < activeIdx)}
+                      data-current=${String(i === activeIdx)}
+                    ></span>
+                  `,
+                )}
+              </span>`
+            : nothing}
+        </span>
+        <input
+          type="range"
+          min=${String(min)}
+          max=${String(max)}
+          step=${String(step)}
+          .value=${live(String(value))}
+          aria-label=${ariaLabel}
+          ?disabled=${disabled}
+          @input=${(e: Event) => {
+            onInput(Number((e.target as HTMLInputElement).value));
+          }}
+        />
+      </span>
+    `;
+  }
+
+  private _renderWhiteRow(initialK: number | undefined, onChange: (k: number) => void): TemplateResult {
+    const clampedK = Math.min(this.ctMax, Math.max(this.ctMin, Math.round(initialK ?? 2700)));
+    return html`
+      <label class="r">
+        <span>${t("editor_white", this.hass)}</span>
+        ${this._renderRangeSlider({
+          min: this.ctMin,
+          max: this.ctMax,
+          step: 100,
+          value: clampedK,
+          ariaLabel: t("editor_white_temp", this.hass),
+          onInput: (k: number) => {
+            onChange(k);
+            this._touch();
             this.queuePreview();
           },
-          { pressed: included },
-        );
-        if (included && includedCount <= 1) chip.disabled = true;
-        return chip;
-      });
-      rows.push(
-        mk("div", { className: "r" }, mk("span", { textContent: t("editor_lights", this.hass) }), mk("div", { className: "presets" }, ...chips)),
-      );
-    }
-    if (this.isBuiltinEdit) {
-      const scopeOptions: ReadonlyArray<readonly [EditorScope, string]> = [
-        ["zone", t("editor_this_room", this.hass)],
-        ["global", t("editor_all_rooms", this.hass)],
-      ];
-      const appliesToLabel = t("editor_applies_to", this.hass);
-      const seg = mk(
-        "div",
-        { className: "seg", role: "radiogroup", ariaLabel: appliesToLabel },
-        ...scopeOptions.map(([val, label]) => {
-          const btn = mk("button", {
-            type: "button",
-            className: "seg-btn",
-            role: "radio",
-            textContent: label,
-            onclick: () => {
-              if (this.scope === val) return;
-              if (val === "global") {
-                this._zoneName = this.f.name;
-                this.f.name = this.defaultName;
-              } else {
-                this.f.name = this._zoneName;
-              }
-              this.scope = val;
-              this.renderForm();
-              this.queuePreview();
-            },
-          });
-          btn.setAttribute("aria-checked", String(this.scope === val));
-          return btn;
-        }),
-      );
-      seg.setAttribute("aria-label", appliesToLabel);
-      rows.unshift(mk("div", { className: "r" }, mk("span", { textContent: appliesToLabel }), seg));
-    }
-    if (kind === "static" || kind === "dynamic") {
-      const showColor = kind === "dynamic" || this.hasColor;
-      if (kind === "dynamic") {
-        this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, this.selectedStop || 0));
-      }
-      let dynBriSub: HTMLSpanElement | null = null;
-      let dynBriInput: HTMLInputElement | null = null;
-      let dynBriSync: ((val: number) => void) | null = null;
-      let dynBriReadout: HTMLSpanElement | null = null;
-      let stopWraps: HTMLSpanElement[] = [];
-      const syncSelectedStop = (idx: number): void => {
-        this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, idx));
-        stopWraps.forEach((w, j) => w.setAttribute("data-active", String(j === this.selectedStop)));
-        const stop = f.colours[this.selectedStop];
-        if (dynBriSub) dynBriSub.textContent = t("editor_colour_n", this.hass, { n: this.selectedStop + 1 });
-        if (dynBriInput) {
-          dynBriInput.value = String(stop.brightness);
-          dynBriInput.setAttribute("aria-label", t("editor_brightness_of_colour", this.hass, { n: this.selectedStop + 1 }));
-        }
-        dynBriSync?.(stop.brightness);
-        if (dynBriReadout) dynBriReadout.textContent = `${stop.brightness}%`;
-      };
-      const colorInputs: HTMLInputElement[] = showColor
-        ? f.colours.map((c, i) => {
-            const label = t("editor_colour_n", this.hass, { n: i + 1 });
-            const inp = mk("input", {
-              type: "color",
-              value: hex(c.rgb),
-              ariaLabel: label,
-              onfocus: () => {
-                if (kind === "dynamic" && this.selectedStop !== i) syncSelectedStop(i);
-              },
-              oninput: (e: Event) => {
-                c.rgb = rgbOf((e.target as HTMLInputElement).value);
-                delete c.xy;
-                this.ct = null;
-                if (kind === "dynamic" && this.selectedStop !== i) syncSelectedStop(i);
-                this.queuePreview();
-              },
-            });
-            inp.setAttribute("aria-label", label);
-            return inp;
+        })}
+        <span class="val-lbl">${clampedK} K</span>
+      </label>
+    `;
+  }
+
+  private _renderSelect(
+    items: ReadonlyArray<readonly [string, string]>,
+    value: string,
+    onChange: (val: string) => void,
+    className = "",
+  ): TemplateResult {
+    return html`
+      <select
+        class=${className || nothing}
+        .value=${live(value)}
+        @change=${(e: Event) => onChange((e.target as HTMLSelectElement).value)}
+      >
+        ${items.map(([v, label]) => html`<option value=${v} ?selected=${v === value}>${label}</option>`)}
+      </select>
+    `;
+  }
+
+  private _renderScopeRow(): TemplateResult | typeof nothing {
+    if (!this.isBuiltinEdit) return nothing;
+    const scopeOptions: ReadonlyArray<readonly [EditorScope, string]> = [
+      ["zone", t("editor_this_room", this.hass)],
+      ["global", t("editor_all_rooms", this.hass)],
+    ];
+    const appliesToLabel = t("editor_applies_to", this.hass);
+    return html`
+      <div class="r">
+        <span>${appliesToLabel}</span>
+        <div class="seg" role="radiogroup" aria-label=${appliesToLabel}>
+          ${scopeOptions.map(
+            ([val, label]) => html`
+              <button
+                type="button"
+                class="seg-btn"
+                role="radio"
+                aria-checked=${String(this.scope === val)}
+                @click=${() => {
+                  if (this.scope === val) return;
+                  if (val === "global") {
+                    this._zoneName = this.f.name;
+                    this.f.name = this.defaultName;
+                  } else {
+                    this.f.name = this._zoneName;
+                  }
+                  this.scope = val;
+                  this.queuePreview();
+                }}
+              >
+                ${label}
+              </button>
+            `,
+          )}
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderLightsRow(isGlobal: boolean): TemplateResult | typeof nothing {
+    if (this.zoneLamps.length <= 1 || isGlobal) return nothing;
+    const includedCount = this.zoneLamps.filter((l) => !this.excludedLights.has(l.entity_id)).length;
+    return html`
+      <div class="r">
+        <span>${t("editor_lights", this.hass)}</span>
+        <div class="presets">
+          ${this.zoneLamps.map((lamp) => {
+            const included = !this.excludedLights.has(lamp.entity_id);
+            const locked = included && includedCount <= 1;
+            return html`
+              <button
+                type="button"
+                class="chip"
+                aria-pressed=${String(included)}
+                ?disabled=${locked}
+                @click=${() => {
+                  if (included) {
+                    if (includedCount <= 1) return;
+                    this.excludedLights.add(lamp.entity_id);
+                  } else {
+                    this.excludedLights.delete(lamp.entity_id);
+                  }
+                  this._touch();
+                  this.queuePreview();
+                }}
+              >
+                ${lamp.name || lamp.entity_id}
+              </button>
+            `;
+          })}
+        </div>
+      </div>
+    `;
+  }
+
+  private _renderPaletteRows(): TemplateResult {
+    const { f, kind } = this;
+    const showColor = kind === "dynamic" || this.hasColor;
+    const activeIdx = Math.max(0, Math.min(f.colours.length - 1, this.selectedStop));
+    const activeStop = f.colours[activeIdx];
+    const stepCount = DYNAMIC_SPEED_STEPS.length;
+    const currentStep = nearestDynamicSpeedStep(f.speed);
+
+    return html`
+      ${showColor
+        ? kind === "dynamic"
+          ? html`
+              <div class="r">
+                <span>${t(f.colours.length > 1 ? "editor_colours" : "editor_colour", this.hass)}</span>
+                <div class="stops">
+                  ${f.colours.map((c, i) => {
+                    const label = t("editor_colour_n", this.hass, { n: i + 1 });
+                    return html`
+                      <span
+                        class="stop-wrap"
+                        data-active=${String(i === activeIdx)}
+                        @click=${() => {
+                          if (this.selectedStop !== i) {
+                            this.selectedStop = i;
+                            this._touch();
+                          }
+                        }}
+                      >
+                        <input
+                          type="color"
+                          .value=${live(hex(c.rgb))}
+                          aria-label=${label}
+                          @focus=${() => {
+                            if (this.selectedStop !== i) {
+                              this.selectedStop = i;
+                              this._touch();
+                            }
+                          }}
+                          @input=${(e: Event) => {
+                            c.rgb = rgbOf((e.target as HTMLInputElement).value);
+                            delete c.xy;
+                            this.ct = null;
+                            if (this.selectedStop !== i) this.selectedStop = i;
+                            this._touch();
+                            this.queuePreview();
+                          }}
+                        />
+                      </span>
+                    `;
+                  })}
+                  <button
+                    type="button"
+                    class="stop-btn"
+                    title=${t("editor_remove_selected_stop", this.hass)}
+                    aria-label=${t("editor_remove_selected_colour_stop", this.hass)}
+                    ?disabled=${f.colours.length <= 1}
+                    @click=${() => {
+                      if (f.colours.length <= 1) return;
+                      f.colours.splice(activeIdx, 1);
+                      this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, activeIdx));
+                      this.ct = null;
+                      this._touch();
+                      this.queuePreview();
+                    }}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    class="stop-btn"
+                    title=${t("editor_add_colour_stop", this.hass)}
+                    aria-label=${t("editor_add_colour_stop", this.hass)}
+                    ?disabled=${f.colours.length >= 9}
+                    @click=${() => {
+                      if (f.colours.length >= 9) return;
+                      const ref = f.colours[activeIdx] || defaultStaticColour();
+                      f.colours.push({ rgb: shiftHue(ref.rgb, 36), brightness: ref.brightness });
+                      this.selectedStop = f.colours.length - 1;
+                      this.ct = null;
+                      this._touch();
+                      this.queuePreview();
+                    }}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+            `
+          : html`
+              <label class="r">
+                <span>${t("editor_colour", this.hass)}</span>
+                ${f.colours.map((c, i) => html`
+                  <input
+                    type="color"
+                    .value=${live(hex(c.rgb))}
+                    aria-label=${t("editor_colour_n", this.hass, { n: i + 1 })}
+                    @input=${(e: Event) => {
+                      c.rgb = rgbOf((e.target as HTMLInputElement).value);
+                      delete c.xy;
+                      this.ct = null;
+                      this._touch();
+                      this.queuePreview();
+                    }}
+                  />
+                `)}
+              </label>
+            `
+        : nothing}
+      ${kind === "static"
+        ? html`
+            <label class="r">
+              <span>${t("editor_brightness", this.hass)}</span>
+              ${this._renderRangeSlider({
+                min: 1,
+                max: 100,
+                step: 1,
+                value: f.colours[0].brightness,
+                ariaLabel: t("editor_brightness", this.hass),
+                onInput: (v: number) => {
+                  f.colours[0].brightness = v;
+                  if (this.ct) this.ct = { kelvin: this.ct.kelvin, brightness: v };
+                  this._touch();
+                  this.queuePreview();
+                },
+              })}
+              <span class="val-lbl">${f.colours[0].brightness}%</span>
+            </label>
+            ${this.hasCt
+              ? this._renderWhiteRow(this.ct?.kelvin, (k: number) => {
+                  this.ct = { kelvin: k, brightness: f.colours[0].brightness };
+                  f.colours[0].rgb = kelvinToRgb(k) ?? f.colours[0].rgb;
+                  delete f.colours[0].xy;
+                })
+              : nothing}
+          `
+        : html`
+            <label class="r">
+              ${f.colours.length > 1
+                ? html`<span class="r-lbl">
+                    <span>${t("editor_brightness", this.hass)}</span>
+                    <span class="r-sub">${t("editor_colour_n", this.hass, { n: activeIdx + 1 })}</span>
+                  </span>`
+                : html`<span>${t("editor_brightness", this.hass)}</span>`}
+              ${this._renderRangeSlider({
+                min: 1,
+                max: 100,
+                step: 1,
+                value: activeStop.brightness,
+                ariaLabel: t("editor_brightness_of_colour", this.hass, { n: activeIdx + 1 }),
+                onInput: (v: number) => {
+                  const cur = f.colours[Math.max(0, Math.min(f.colours.length - 1, this.selectedStop))];
+                  cur.brightness = v;
+                  this._touch();
+                  this.queuePreview();
+                },
+              })}
+              <span class="val-lbl">${activeStop.brightness}%</span>
+            </label>
+            <label class="r">
+              <span>${t("editor_speed", this.hass)}</span>
+              ${this._renderRangeSlider({
+                min: 1,
+                max: stepCount,
+                step: 1,
+                value: currentStep,
+                ariaLabel: t("editor_speed", this.hass),
+                ticks: stepCount,
+                onInput: (v: number) => {
+                  f.speed = dynamicSpeedFromStep(v);
+                  this._touch();
+                },
+              })}
+              <span class="val-lbl">${currentStep} / ${stepCount}</span>
+            </label>
+          `}
+    `;
+  }
+
+  private _renderEffectRows(): TemplateResult {
+    const { f, fx } = this;
+    const baseItems: Array<[string, string]> = this.bases
+      ? [...this.bases].map(([base, sc]) => [base, sc.name || base])
+      : [];
+    const presets = filterEffectPresets(this.presetsByBase?.get(f.base), f.base, this.hasColor);
+    const displayRgb: RgbTuple = (fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb) ?? [255, 170, 90];
+    const colourLabel = t("editor_colour", this.hass);
+    const range = this.range();
+    const currentStep = nearestEffectSpeedStep(f.speed, range);
+
+    return html`
+      ${!this.scene || this.scene.source === "custom"
+        ? html`
+            <label class="r">
+              <span>${t("editor_effect", this.hass)}</span>
+              ${this._renderSelect(
+                baseItems,
+                f.base,
+                (base: string) => {
+                  f.base = base as EffectBaseKey;
+                  f.speed = this.range().def;
+                  if (!this.scene) {
+                    f.bri = 100;
+                    this._applyEffectSource(this.bases?.get(f.base));
+                  }
+                  this._touch();
+                  this.queuePreview();
+                },
+                "grow",
+              )}
+            </label>
+          `
+        : nothing}
+      ${presets.length
+        ? html`
+            <div class="r">
+              <span>${t("editor_presets", this.hass)}</span>
+              <div class="presets">
+                ${presets.map(
+                  (p) => html`
+                    <button
+                      type="button"
+                      class="chip"
+                      aria-pressed=${String(this._isPresetActive(p))}
+                      @click=${() => {
+                        this._applyEffectSource(p, this.fx.rgb ?? undefined);
+                        this._touch();
+                        this.queuePreview();
+                      }}
+                    >
+                      ${p.chip_name || p.name || t("common_default", this.hass)}
+                    </button>
+                  `,
+                )}
+              </div>
+            </div>
+          `
+        : nothing}
+      ${this.hasColor
+        ? html`
+            <label class="r">
+              <span>${colourLabel}</span>
+              <input
+                type="color"
+                .value=${live(hex(displayRgb))}
+                aria-label=${colourLabel}
+                @input=${(e: Event) => {
+                  Object.assign(fx, { white: false, xy: null, rgb: rgbOf((e.target as HTMLInputElement).value) });
+                  this._touch();
+                  this.queuePreview();
+                }}
+              />
+            </label>
+          `
+        : nothing}
+      ${this.hasCt
+        ? this._renderWhiteRow(fx.kelvin, (k: number) => {
+            Object.assign(fx, { white: true, kelvin: k, xy: null, rgb: kelvinToRgb(k) ?? fx.rgb });
           })
-        : [];
-      if (showColor) {
-        if (kind === "dynamic") {
-          stopWraps = colorInputs.map((inp, i) => {
-            const wrap = mk("span", { className: "stop-wrap" }, inp);
-            wrap.setAttribute("data-active", String(i === this.selectedStop));
-            wrap.addEventListener("click", () => {
-              if (this.selectedStop !== i) syncSelectedStop(i);
-            });
-            return wrap;
-          });
-          const removeStopAria = t("editor_remove_selected_colour_stop", this.hass);
-          const minusBtn = mk("button", {
-            type: "button",
-            className: "stop-btn",
-            textContent: "−",
-            title: t("editor_remove_selected_stop", this.hass),
-            ariaLabel: removeStopAria,
-            disabled: f.colours.length <= 1,
-            onclick: () => {
-              if (f.colours.length <= 1) return;
-              f.colours.splice(this.selectedStop, 1);
-              this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, this.selectedStop));
-              this.ct = null;
-              this.renderForm();
-              this.queuePreview();
-            },
-          });
-          minusBtn.setAttribute("aria-label", removeStopAria);
-          const addStopLabel = t("editor_add_colour_stop", this.hass);
-          const plusBtn = mk("button", {
-            type: "button",
-            className: "stop-btn",
-            textContent: "+",
-            title: addStopLabel,
-            ariaLabel: addStopLabel,
-            disabled: f.colours.length >= 9,
-            onclick: () => {
-              if (f.colours.length >= 9) return;
-              const ref = f.colours[this.selectedStop] || defaultStaticColour();
-              f.colours.push({ rgb: shiftHue(ref.rgb, 36), brightness: ref.brightness });
-              this.selectedStop = f.colours.length - 1;
-              this.ct = null;
-              this.renderForm();
-              this.queuePreview();
-            },
-          });
-          plusBtn.setAttribute("aria-label", addStopLabel);
-          rows.push(
-            mk(
-              "div",
-              { className: "r" },
-              mk("span", { textContent: t(f.colours.length > 1 ? "editor_colours" : "editor_colour", this.hass) }),
-              mk("div", { className: "stops" }, ...stopWraps, minusBtn, plusBtn),
-            ),
-          );
-        } else {
-          rows.push(row(t("editor_colour", this.hass), ...colorInputs));
-        }
-      }
-      // Select the dynamic Speed slider by `ariaLabel === "Speed"` in tests,
-      // and never call queuePreview() from Speed changes.
-      if (kind === "static") {
-        const briReadout = mk("span", { className: "val-lbl", textContent: `${f.colours[0].brightness}%` });
-        const { wrap } = makeRangeSlider({
+        : nothing}
+      <label class="r">
+        <span>${t("editor_brightness", this.hass)}</span>
+        ${this._renderRangeSlider({
           min: 1,
           max: 100,
           step: 1,
-          value: f.colours[0].brightness,
+          value: f.bri,
           ariaLabel: t("editor_brightness", this.hass),
           onInput: (v: number) => {
-            f.colours[0].brightness = v;
-            if (this.ct) this.ct = { kelvin: this.ct.kelvin, brightness: v };
-            briReadout.textContent = `${v}%`;
+            f.bri = v;
+            this._touch();
             this.queuePreview();
           },
-        });
-        rows.push(row(t("editor_brightness", this.hass), wrap, briReadout));
-      } else {
-        const stop = f.colours[this.selectedStop];
-        let dynBriLabel: HTMLSpanElement;
-        if (f.colours.length > 1) {
-          dynBriSub = mk("span", { className: "r-sub", textContent: t("editor_colour_n", this.hass, { n: this.selectedStop + 1 }) });
-          dynBriLabel = mk("span", { className: "r-lbl" }, mk("span", { textContent: t("editor_brightness", this.hass) }), dynBriSub);
-        } else {
-          dynBriLabel = mk("span", { textContent: t("editor_brightness", this.hass) });
-        }
-        const readoutEl = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
-        dynBriReadout = readoutEl;
-        const {
-          wrap: briWrap,
-          input: briInput,
-          sync: briSync,
-        } = makeRangeSlider({
+        })}
+        <span class="val-lbl">${f.bri}%</span>
+      </label>
+      <label class="r">
+        <span>${t("editor_speed", this.hass)}</span>
+        ${this._renderRangeSlider({
           min: 1,
-          max: 100,
+          max: EFFECT_SPEED_STEPS,
           step: 1,
-          value: stop.brightness,
-          ariaLabel: t("editor_brightness_of_colour", this.hass, { n: this.selectedStop + 1 }),
-          onInput: (v: number) => {
-            const cur = f.colours[this.selectedStop];
-            cur.brightness = v;
-            readoutEl.textContent = `${v}%`;
-            this.queuePreview();
-          },
-        });
-        dynBriInput = briInput;
-        dynBriSync = briSync;
-        rows.push(mk("label", { className: "r" }, dynBriLabel, briWrap, readoutEl));
-
-        const stepCount = DYNAMIC_SPEED_STEPS.length;
-        const initialStep = nearestDynamicSpeedStep(f.speed);
-        const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${stepCount}` });
-        const { wrap } = makeRangeSlider({
-          min: 1,
-          max: stepCount,
-          step: 1,
-          value: initialStep,
+          value: currentStep,
           ariaLabel: t("editor_speed", this.hass),
-          ticks: stepCount,
-          onInput: (v: number) => {
-            f.speed = dynamicSpeedFromStep(v);
-            speedReadout.textContent = `${v} / ${stepCount}`;
-          },
-        });
-        rows.push(row(t("editor_speed", this.hass), wrap, speedReadout));
-      }
-      if (kind === "static" && this.hasCt) {
-        rows.push(
-          whiteRow(this.ct?.kelvin, (k: number) => {
-            this.ct = { kelvin: k, brightness: f.colours[0].brightness };
-            f.colours[0].rgb = kelvinToRgb(k) ?? f.colours[0].rgb;
-            delete f.colours[0].xy;
-            if (colorInputs[0]) colorInputs[0].value = hex(f.colours[0].rgb);
-          }),
-        );
-      }
-    }
-    if (kind === "effect") {
-      const fx = this.fx;
-      if (!this.scene || this.scene.source === "custom") {
-        const baseItems: Array<[string, string]> = this.bases
-          ? [...this.bases].map(([base, sc]) => [base, sc.name || base])
-          : [];
-        rows.push(
-          row(
-            t("editor_effect", this.hass),
-            select(
-              baseItems,
-              f.base,
-              (base: string) => {
-                f.base = base as EffectBaseKey;
-                f.speed = this.range().def;
-                if (!this.scene) {
-                  f.bri = 100;
-                  this._applyEffectSource(this.bases?.get(f.base));
-                }
-                this.renderForm();
-                this.queuePreview();
-              },
-              "grow",
-            ),
-          ),
-        );
-      }
-      const presets = filterEffectPresets(this.presetsByBase?.get(f.base), f.base, this.hasColor);
-      const presetButtons = presets.map((p) =>
-        chipButton(
-          p.chip_name || p.name || t("common_default", this.hass),
-          () => {
-            this._applyEffectSource(p, this.fx.rgb ?? undefined);
-            this.renderForm();
+          ticks: EFFECT_SPEED_STEPS,
+          onInput: (step: number) => {
+            f.speed = effectSpeedFromStep(step, range);
+            this._touch();
             this.queuePreview();
           },
-          { pressed: this._isPresetActive(p) },
-        ),
-      );
-      if (presetButtons.length) {
-        rows.push(
-          mk("div", { className: "r" }, mk("span", { textContent: t("editor_presets", this.hass) }), mk("div", { className: "presets" }, ...presetButtons)),
-        );
-      }
-      const syncPresetActive = (): void => {
-        presetButtons.forEach((btn, i) => btn.setAttribute("aria-pressed", String(this._isPresetActive(presets[i]))));
-      };
-      let colorInput: HTMLInputElement | null = null;
-      if (this.hasColor) {
-        const initialRgb: RgbTuple = (fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb) ?? [255, 170, 90];
-        const colourLabel = t("editor_colour", this.hass);
-        colorInput = mk("input", {
-          type: "color",
-          value: hex(initialRgb),
-          ariaLabel: colourLabel,
-          oninput: (e: Event) => {
-            Object.assign(fx, { white: false, xy: null, rgb: rgbOf((e.target as HTMLInputElement).value) });
-            syncPresetActive();
-            this.queuePreview();
-          },
-        });
-        colorInput.setAttribute("aria-label", colourLabel);
-        rows.push(row(colourLabel, colorInput));
-      }
-      if (this.hasCt) {
-        rows.push(
-          whiteRow(fx.kelvin, (k: number) => {
-            Object.assign(fx, { white: true, kelvin: k, xy: null, rgb: kelvinToRgb(k) ?? fx.rgb });
-            if (colorInput && fx.rgb) colorInput.value = hex(fx.rgb);
-            syncPresetActive();
-          }),
-        );
-      }
-      const briReadout = mk("span", { className: "val-lbl", textContent: `${f.bri}%` });
-      const { wrap: briWrap } = makeRangeSlider({
-        min: 1,
-        max: 100,
-        step: 1,
-        value: f.bri,
-        ariaLabel: t("editor_brightness", this.hass),
-        onInput: (v: number) => {
-          f.bri = v;
-          briReadout.textContent = `${v}%`;
-          this.queuePreview();
-        },
-      });
-      rows.push(row(t("editor_brightness", this.hass), briWrap, briReadout));
-      const range = this.range();
-      const initialStep = nearestEffectSpeedStep(f.speed, range);
-      const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${EFFECT_SPEED_STEPS}` });
-      const { wrap } = makeRangeSlider({
-        min: 1,
-        max: EFFECT_SPEED_STEPS,
-        step: 1,
-        value: initialStep,
-        ariaLabel: t("editor_speed", this.hass),
-        ticks: EFFECT_SPEED_STEPS,
-        onInput: (step: number) => {
-          f.speed = effectSpeedFromStep(step, range);
-          speedReadout.textContent = `${step} / ${EFFECT_SPEED_STEPS}`;
-          this.queuePreview();
-        },
-      });
-      rows.push(row(t("editor_speed", this.hass), wrap, speedReadout));
-    }
-    if (kind === "saved" && this.scene) {
-      const savedScene = this.scene;
-      rows.push(
-        mk(
-          "div",
-          {},
-          textButton(t("editor_update_current_lights", this.hass), () => {
+        })}
+        <span class="val-lbl">${currentStep} / ${EFFECT_SPEED_STEPS}</span>
+      </label>
+    `;
+  }
+
+  private _renderSavedRows(): TemplateResult | typeof nothing {
+    if (!this.scene) return nothing;
+    const savedScene = this.scene;
+    return html`
+      <div>
+        <button
+          type="button"
+          class="txt-btn"
+          @click=${() => {
             void this.send({
               type: `${DOMAIN}/save_captured_scene`,
               zone_id: this.zid,
               scene_key: savedScene.key,
-              name: f.name.trim() || savedScene.name,
+              name: this.f.name.trim() || savedScene.name,
               replace: true,
               ...this._excludedLightsPayload(),
             });
-          }),
-        ),
+          }}
+        >
+          ${t("editor_update_current_lights", this.hass)}
+        </button>
+      </div>
+    `;
+  }
+
+  private _formatTransition(sec: number): string {
+    if (sec <= 0) return t("editor_instant", this.hass);
+    if (sec < 60) return t("editor_sec", this.hass, { n: sec });
+    const m = sec / 60;
+    return t("editor_min", this.hass, { n: Number.isInteger(m) ? m : m.toFixed(1) });
+  }
+
+  private _renderSmartRows(): TemplateResult {
+    const maxSec = this._smartMaxTransition();
+    const transitionValue = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
+    const visualIdx = new Map<number, number>();
+    if (this._slotVisualOrder) {
+      const sorted = [...this._slotRows].sort(
+        (a, b) => smartSlotNominalMinutes(a.slot) - smartSlotNominalMinutes(b.slot),
       );
+      sorted.forEach((entry, idx) => visualIdx.set(entry.id, idx));
     }
-    if (kind === "smart") this._renderSlots(rows, select);
-    this._formEl.replaceChildren(...rows);
-    this.sync();
+    const timeLabel = t("editor_time", this.hass);
+    const offsetLabel = t("editor_offset_minutes", this.hass);
+    const removeTimeLabel = t("editor_remove_time", this.hass);
+    const kindItems: ReadonlyArray<readonly [string, string]> = [
+      ["time", t("editor_clock", this.hass)],
+      ["sunrise", t("editor_sunrise", this.hass)],
+      ["sunset", t("editor_sunset", this.hass)],
+    ];
+
+    return html`
+      <label class="r">
+        <span>${t("editor_transition", this.hass)}</span>
+        ${this._renderRangeSlider({
+          min: 0,
+          max: maxSec,
+          step: maxSec >= 60 ? 5 : 1,
+          value: transitionValue,
+          ariaLabel: t("editor_transition_duration", this.hass),
+          disabled: maxSec === 0,
+          onInput: (raw: number) => {
+            this.f.transition = Math.max(0, Math.min(maxSec, Math.round(raw || 0)));
+            this._touch();
+          },
+        })}
+        <span class="val-lbl">${this._formatTransition(transitionValue)}</span>
+      </label>
+      <div class="r"><span>${t("editor_times", this.hass)}</span></div>
+      <div class="slots">
+        ${repeat(
+          this._slotRows,
+          (row) => row.id,
+          (row) => {
+            const { slot } = row;
+            const items: Array<[string, string]> = this.options.some(([key]) => key === slot.scene_key)
+              ? this.options
+              : [...this.options, [slot.scene_key, slot.scene_key]];
+            const onTime = (e: Event): void => {
+              if (slot.kind !== "time") return;
+              const val = (e.target as HTMLInputElement).value;
+              row.timeText = val;
+              const parsed = parseSlotTime(val);
+              if (parsed && (parsed.hour !== slot.hour || parsed.minute !== slot.minute)) {
+                slot.hour = parsed.hour;
+                slot.minute = parsed.minute;
+                this._clampSmartTransition();
+                this._slotVisualOrder = true;
+                sortSmartSlots(this.f.slots);
+              }
+              this._touch();
+            };
+            const commitOffset = (e: Event): void => {
+              if (slot.kind === "time") return;
+              const raw = String((e.target as HTMLInputElement).value ?? "").trim();
+              const num = raw === "" ? 0 : Number(raw);
+              const next = Number.isFinite(num) ? Math.max(-720, Math.min(720, Math.trunc(num))) : slot.offset_minutes;
+              row.offsetText = String(next);
+              if (next !== slot.offset_minutes) {
+                slot.offset_minutes = next;
+                this._slotVisualOrder = true;
+                sortSmartSlots(this.f.slots);
+              }
+              this._touch();
+            };
+            const rowStyle = this._slotVisualOrder ? { order: String(visualIdx.get(row.id) ?? 0) } : {};
+
+            return html`
+              <div
+                class="slot"
+                style=${styleMap(rowStyle)}
+                @focusout=${(e: FocusEvent) => {
+                  const related = e.relatedTarget as Node | null;
+                  const rowEl = e.currentTarget as HTMLElement;
+                  if (!related || rowEl.contains?.(related)) return;
+                  if (this._slotVisualOrder) {
+                    this._syncSlotRowsOrder();
+                    this._touch();
+                  }
+                }}
+              >
+                ${this._renderSelect(kindItems, slot.kind, (nextKind: string) => {
+                  const idx = this.f.slots.indexOf(slot);
+                  if (idx < 0) return;
+                  const base: WsSmartSlot = {
+                    ...(slot.kind === "time"
+                      ? { hour: slot.hour, minute: slot.minute }
+                      : { offset_minutes: slot.offset_minutes }),
+                    hour: slot.kind === "time" ? slot.hour : 12,
+                    scene_key: slot.scene_key,
+                    kind: nextKind as SmartSceneSlot["kind"],
+                  };
+                  const normalized = normalizeSmartSlot(base);
+                  this.f.slots[idx] = normalized;
+                  row.slot = normalized;
+                  row.timeText = normalized.kind === "time" ? formatSlotTime(normalized.hour, normalized.minute) : "";
+                  row.offsetText = normalized.kind === "time" ? "" : String(normalized.offset_minutes);
+                  this._clampSmartTransition();
+                  this._syncSlotRowsOrder();
+                  this._touch();
+                })}
+                ${slot.kind === "time"
+                  ? html`
+                      <input
+                        type="time"
+                        .value=${live(row.timeText)}
+                        aria-label=${timeLabel}
+                        @input=${onTime}
+                        @change=${onTime}
+                        @blur=${() => {
+                          if (!parseSlotTime(row.timeText)) {
+                            row.timeText = formatSlotTime(slot.hour, slot.minute);
+                            this._touch();
+                          }
+                        }}
+                      />
+                    `
+                  : html`
+                      <input
+                        type="number"
+                        step="5"
+                        min="-720"
+                        max="720"
+                        .value=${live(row.offsetText)}
+                        aria-label=${offsetLabel}
+                        @input=${(e: Event) => {
+                          const raw = String((e.target as HTMLInputElement).value ?? "");
+                          row.offsetText = raw;
+                          const trimmed = raw.trim();
+                          if (trimmed !== "") {
+                            const num = Number(trimmed);
+                            if (Number.isFinite(num)) {
+                              const next = Math.max(-720, Math.min(720, Math.trunc(num)));
+                              if (next !== slot.offset_minutes) {
+                                slot.offset_minutes = next;
+                                this._slotVisualOrder = true;
+                                sortSmartSlots(this.f.slots);
+                              }
+                            }
+                          }
+                          this._touch();
+                        }}
+                        @change=${commitOffset}
+                        @blur=${commitOffset}
+                      />
+                      <span>${t("editor_min_unit", this.hass)}</span>
+                    `}
+                ${this._renderSelect(
+                  items,
+                  slot.scene_key,
+                  (key: string) => {
+                    slot.scene_key = key;
+                    this._touch();
+                  },
+                  "sc",
+                )}
+                ${this._slotRows.length > 2
+                  ? html`
+                      <button
+                        type="button"
+                        title=${removeTimeLabel}
+                        aria-label=${removeTimeLabel}
+                        @click=${() => {
+                          const idx = this.f.slots.indexOf(slot);
+                          if (idx >= 0) this.f.slots.splice(idx, 1);
+                          this._slotRows = this._slotRows.filter((entry) => entry.id !== row.id);
+                          this._clampSmartTransition();
+                          this._syncSlotRowsOrder();
+                          this._touch();
+                        }}
+                      >
+                        <ha-icon icon="mdi:close"></ha-icon>
+                      </button>
+                    `
+                  : nothing}
+              </div>
+            `;
+          },
+        )}
+      </div>
+      ${this._slotRows.length < 24
+        ? html`
+            <div>
+              <button
+                type="button"
+                class="txt-btn"
+                @click=${() => {
+                  const used = new Set(
+                    this.f.slots.filter((s): s is SmartTimeSlot => isValidFixedSlotTime(s)).map((s) => s.hour),
+                  );
+                  let hour = 12;
+                  while (used.has(hour) && used.size < 24) hour = (hour + 1) % 24;
+                  const newSlot: SmartTimeSlot = {
+                    kind: "time",
+                    scene_key: this.options[0]?.[0] ?? "relax",
+                    hour,
+                    minute: 0,
+                  };
+                  this.f.slots.push(newSlot);
+                  this._slotRows.push({
+                    id: this._nextSlotId++,
+                    slot: newSlot,
+                    timeText: formatSlotTime(hour, 0),
+                    offsetText: "",
+                  });
+                  this._clampSmartTransition();
+                  this._syncSlotRowsOrder();
+                  this._touch();
+                }}
+              >
+                ${t("editor_add_time", this.hass)}
+              </button>
+            </div>
+          `
+        : nothing}
+    `;
+  }
+
+  protected override render(): TemplateResult | typeof nothing {
+    if (!this.hass) return nothing;
+    const isGlobal = this.isBuiltinEdit && this.scope === "global";
+    const { kind, f } = this;
+    return html`
+      <div class="f">
+        ${this._renderScopeRow()}
+        <label class="r">
+          <span>${t("editor_name", this.hass)}</span>
+          <input
+            class="grow"
+            .value=${live(isGlobal ? this.defaultName : f.name)}
+            maxlength="50"
+            autocomplete="off"
+            ?disabled=${isGlobal}
+            title=${isGlobal ? t("editor_builtin_name_hint", this.hass) : ""}
+            @input=${(e: Event) => {
+              f.name = (e.target as HTMLInputElement).value;
+              if (this.saveBtn) {
+                this.saveBtn.disabled = this.busy || (this.scope !== "global" && !f.name.trim());
+              }
+            }}
+          />
+        </label>
+        ${this._renderLightsRow(isGlobal)}
+        ${kind === "static" || kind === "dynamic" ? this._renderPaletteRows() : nothing}
+        ${kind === "effect" ? this._renderEffectRows() : nothing}
+        ${kind === "saved" ? this._renderSavedRows() : nothing}
+        ${kind === "smart" ? this._renderSmartRows() : nothing}
+      </div>
+    `;
   }
 
   _preparedSlots(): { slots: SmartSceneSlot[]; transition: number } {
@@ -1060,239 +1453,6 @@ class ScenicZhaSceneEditor extends LitElement {
     const slots = sortSmartSlots(f.slots.map(normalizeSmartSlot));
     const gap = smartFixedMinGapSeconds(slots);
     return { slots, transition: gap == null ? f.transition : Math.min(f.transition, Math.max(0, gap - 1)) };
-  }
-
-  _renderSlots(
-    rows: HTMLElement[],
-    select: (
-      items: ReadonlyArray<readonly [string, string]>,
-      value: string,
-      onchange: (val: string) => void,
-      className?: string,
-    ) => HTMLSelectElement,
-  ): void {
-    const { slots } = this.f;
-    sortSmartSlots(slots);
-    const fmtTransition = (sec: number): string => {
-      if (sec <= 0) return t("editor_instant", this.hass);
-      if (sec < 60) return t("editor_sec", this.hass, { n: sec });
-      const m = sec / 60;
-      return t("editor_min", this.hass, { n: Number.isInteger(m) ? m : m.toFixed(1) });
-    };
-    const computeMax = (): number => {
-      const gap = smartFixedMinGapSeconds(slots);
-      return gap == null ? 1800 : Math.min(1800, Math.max(0, gap - 1));
-    };
-    let maxSec = computeMax();
-    this.f.transition = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
-    const tReadout = mk("span", { className: "val-lbl", textContent: fmtTransition(this.f.transition) });
-    const {
-      wrap: tWrap,
-      input: tSlider,
-      sync: tSync,
-    } = makeRangeSlider({
-      min: 0,
-      max: maxSec,
-      step: maxSec >= 60 ? 5 : 1,
-      value: this.f.transition,
-      ariaLabel: t("editor_transition_duration", this.hass),
-      disabled: maxSec === 0,
-      onInput: (raw: number) => {
-        const v = Math.max(0, Math.min(maxSec, Math.round(raw || 0)));
-        this.f.transition = v;
-        tReadout.textContent = fmtTransition(v);
-      },
-    });
-    const syncTransitionBounds = (): void => {
-      maxSec = computeMax();
-      this.f.transition = Math.max(0, Math.min(maxSec, Math.round(Number(this.f.transition) || 0)));
-      tSlider.max = String(maxSec);
-      tSlider.step = String(maxSec >= 60 ? 5 : 1);
-      tSlider.disabled = maxSec === 0;
-      tSlider.value = String(this.f.transition);
-      tSync(this.f.transition, 0, maxSec, maxSec === 0);
-      tReadout.textContent = fmtTransition(this.f.transition);
-    };
-    rows.push(mk("label", { className: "r" }, mk("span", { textContent: t("editor_transition", this.hass) }), tWrap, tReadout));
-    rows.push(mk("div", { className: "r" }, mk("span", { textContent: t("editor_times", this.hass) })));
-    const slotsWrap = mk("div", { className: "slots" });
-    const rowEntries: SlotRowEntry[] = [];
-    // Keep slot row DOM nodes in insertion order while editing via CSS flex `order`
-    // so inputs never lose focus during oninput/onchange; commit DOM order on focusout.
-    const syncSlotOrder = (syncDom = false, movedEl: HTMLDivElement | null = null): void => {
-      sortSmartSlots(slots);
-      rowEntries.sort((a, b) => slots.indexOf(a.slot) - slots.indexOf(b.slot));
-      if (syncDom && slotsWrap.insertBefore) {
-        const place = (idx: number): void => {
-          const { el } = rowEntries[idx];
-          const expectedNext = rowEntries[idx + 1]?.el ?? null;
-          if (el.nextSibling !== expectedNext) slotsWrap.insertBefore(el, expectedNext);
-        };
-        if (movedEl) {
-          const movedIdx = rowEntries.findIndex((r) => r.el === movedEl);
-          if (movedIdx >= 0) place(movedIdx);
-        }
-        for (let i = rowEntries.length - 1; i >= 0; i--) place(i);
-        for (const { el } of rowEntries) {
-          if (el.style) el.style.order = "";
-        }
-      } else {
-        rowEntries.forEach(({ el }, idx) => {
-          if (el.style) el.style.order = String(idx);
-        });
-      }
-    };
-    slots.forEach((slot) => {
-      const items: Array<[string, string]> = this.options.some(([key]) => key === slot.scene_key)
-        ? this.options
-        : [...this.options, [slot.scene_key, slot.scene_key]];
-      const when = select(
-        [
-          ["time", t("editor_clock", this.hass)],
-          ["sunrise", t("editor_sunrise", this.hass)],
-          ["sunset", t("editor_sunset", this.hass)],
-        ],
-        slot.kind,
-        (nextKind: string) => {
-          const idx = slots.indexOf(slot);
-          if (idx < 0) return;
-          const base: WsSmartSlot = {
-            ...(slot.kind === "time" ? { hour: slot.hour, minute: slot.minute } : { offset_minutes: slot.offset_minutes }),
-            hour: slot.kind === "time" ? slot.hour : 12,
-            scene_key: slot.scene_key,
-            kind: nextKind as SmartSceneSlot["kind"],
-          };
-          slots[idx] = normalizeSmartSlot(base);
-          this.renderForm();
-        },
-      );
-      const onTime = (e: Event): void => {
-        if (slot.kind !== "time") return;
-        const t = parseSlotTime((e.target as HTMLInputElement).value);
-        if (t && (t.hour !== slot.hour || t.minute !== slot.minute)) {
-          slot.hour = t.hour;
-          slot.minute = t.minute;
-          syncTransitionBounds();
-          syncSlotOrder();
-        }
-      };
-      const commitOffset = (e: Event): void => {
-        if (slot.kind === "time") return;
-        const inputEl = e.target as HTMLInputElement;
-        const raw = String(inputEl.value ?? "").trim();
-        const num = raw === "" ? 0 : Number(raw);
-        const next = Number.isFinite(num) ? Math.max(-720, Math.min(720, Math.trunc(num))) : slot.offset_minutes;
-        inputEl.value = String(next);
-        if (next !== slot.offset_minutes) {
-          slot.offset_minutes = next;
-          syncSlotOrder();
-        }
-      };
-      const timeLabel = t("editor_time", this.hass);
-      const offsetLabel = t("editor_offset_minutes", this.hass);
-      const at: HTMLElement[] =
-        slot.kind === "time"
-          ? [
-              (() => {
-                const inp = mk("input", {
-                  type: "time",
-                  value: formatSlotTime(slot.hour, slot.minute),
-                  ariaLabel: timeLabel,
-                  oninput: onTime,
-                  onchange: onTime,
-                  onblur: (e: Event) => {
-                    const inputEl = e.target as HTMLInputElement;
-                    if (!parseSlotTime(inputEl.value)) inputEl.value = formatSlotTime(slot.hour, slot.minute);
-                  },
-                });
-                inp.setAttribute("aria-label", timeLabel);
-                return inp;
-              })(),
-            ]
-          : [
-              (() => {
-                const inp = mk("input", {
-                  type: "number",
-                  step: "5",
-                  min: "-720",
-                  max: "720",
-                  value: String(slot.offset_minutes),
-                  ariaLabel: offsetLabel,
-                  oninput: (e: Event) => {
-                    const raw = String((e.target as HTMLInputElement).value ?? "").trim();
-                    if (raw === "") return;
-                    const num = Number(raw);
-                    if (!Number.isFinite(num)) return;
-                    const next = Math.max(-720, Math.min(720, Math.trunc(num)));
-                    if (next !== slot.offset_minutes) {
-                      slot.offset_minutes = next;
-                      syncSlotOrder();
-                    }
-                  },
-                  onchange: commitOffset,
-                  onblur: commitOffset,
-                });
-                inp.setAttribute("aria-label", offsetLabel);
-                return inp;
-              })(),
-              mk("span", { textContent: t("editor_min_unit", this.hass) }),
-            ];
-      const removeTimeLabel = t("editor_remove_time", this.hass);
-      const removeBtn =
-        slots.length > 2
-          ? [
-              (() => {
-                const btn = mk("button", {
-                  type: "button",
-                  title: removeTimeLabel,
-                  ariaLabel: removeTimeLabel,
-                  innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`,
-                  onclick: () => {
-                    const idx = slots.indexOf(slot);
-                    if (idx >= 0) slots.splice(idx, 1);
-                    this.renderForm();
-                  },
-                });
-                btn.setAttribute("aria-label", removeTimeLabel);
-                return btn;
-              })(),
-            ]
-          : [];
-      const rowEl = mk(
-        "div",
-        { className: "slot" },
-        when,
-        ...at,
-        select(items, slot.scene_key, (key: string) => {
-          slot.scene_key = key;
-        }, "sc"),
-        ...removeBtn,
-      );
-      rowEl.addEventListener("focusout", (e: FocusEvent) => {
-        const related = e.relatedTarget as Node | null;
-        if (!related || rowEl.contains?.(related)) return;
-        syncSlotOrder(true, rowEl);
-      });
-      rowEntries.push({ slot, el: rowEl });
-      slotsWrap.append(rowEl);
-    });
-    rows.push(slotsWrap);
-    if (slots.length < 24) {
-      rows.push(
-        mk(
-          "div",
-          {},
-          textButton(t("editor_add_time", this.hass), () => {
-            const used = new Set(slots.filter((s): s is SmartTimeSlot => isValidFixedSlotTime(s)).map((s) => s.hour));
-            let hour = 12;
-            while (used.has(hour) && used.size < 24) hour = (hour + 1) % 24;
-            const newSlot: SmartTimeSlot = { kind: "time", scene_key: this.options[0]?.[0] ?? "relax", hour, minute: 0 };
-            slots.push(newSlot);
-            this.renderForm();
-          }),
-        ),
-      );
-    }
   }
 
   save(): void {
@@ -1316,8 +1476,8 @@ class ScenicZhaSceneEditor extends LitElement {
         return;
       }
       if (kind === "effect") {
-        const live = activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s.key;
-        const apply = mode === "edit" && this.hasLights && live && !this.previewed;
+        const liveScene = activeZoneScene(this.hass, zid, this.selectEntityId)?.key === s.key;
+        const apply = mode === "edit" && this.hasLights && liveScene && !this.previewed;
         Object.assign(msg, {
           speed: f.speed,
           brightness: f.bri,
@@ -1407,16 +1567,16 @@ class ScenicZhaSceneEditor extends LitElement {
         ? t("editor_reset_to_global_confirm", this.hass, { name })
         : t("editor_reset_room_confirm", this.hass, { name });
     if (!(await confirmAction(question, t("common_reset", this.hass), { lang: this.hass }))) return;
-    const live = activeZoneScene(this.hass, this.zid, this.selectEntityId)?.key === s.key;
+    const liveScene = activeZoneScene(this.hass, this.zid, this.selectEntityId)?.key === s.key;
     const msg: PreviewMessage = {
       type: `${DOMAIN}/save_zone_scene`,
       zone_id: this.zid,
       scene_key: s.key,
       scope: this.scope,
       reset: true,
-      ...(this.kind === "effect" ? { apply: this.hasLights && live && !this.previewed } : {}),
+      ...(this.kind === "effect" ? { apply: this.hasLights && liveScene && !this.previewed } : {}),
     };
-    void this.send(msg, live && this.kind !== "smart" && !(this.kind === "effect" && !this.previewed));
+    void this.send(msg, liveScene && this.kind !== "smart" && !(this.kind === "effect" && !this.previewed));
   }
 
   async removeScene(): Promise<void> {
@@ -1454,7 +1614,7 @@ class ScenicZhaSceneEditor extends LitElement {
       if (startScene && this.hasLights) {
         if (this.previewed) await this.endPreview(false);
         const targetKey = explicitKey ?? res?.scene_key ?? res?.palette_id ?? res?.effect_key ?? this.scene?.key;
-        if (targetKey) await this.start(targetKey, msg.name ?? this.f.name.trim());
+        if (targetKey) await this.start(targetKey);
       }
       this._savedOrDeleted = true;
       this.sheet?.close();
@@ -1466,12 +1626,12 @@ class ScenicZhaSceneEditor extends LitElement {
   }
 
   // After saving or adding a scene, start it deterministically on the room's lights.
-  async start(key: string, name: string): Promise<void> {
+  async start(key: string): Promise<void> {
     const entityId = (await waitForZoneScene(this.zid, key, 1500))?.scene_entity_id;
     try {
       if (entityId) await this.hass.callService("scene", "turn_on", {}, { entity_id: entityId });
       else if (this.selectEntityId) {
-        await this.hass.callService("select", "select_option", { option: name }, { entity_id: this.selectEntityId });
+        await this.hass.callService(DOMAIN, "activate_scene", { scene: key }, { entity_id: this.selectEntityId });
       }
     } catch (err) {
       toast(errorText(err, this.hass));
