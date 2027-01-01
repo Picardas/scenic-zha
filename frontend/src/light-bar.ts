@@ -4,6 +4,7 @@ import { styleMap } from "lit/directives/style-map.js";
 import { ScenicZhaCard } from "./base-card.ts";
 import { AMBER, barColourState, cleanRgb, inkFor, sceneColours, sceneLook } from "./colors.ts";
 import { PENDING_MS } from "./constants.ts";
+import { t } from "./i18n.ts";
 import {
   DRAG_STRAGGLER_MS,
   PROP_TOLERANCE,
@@ -653,10 +654,10 @@ export class ScenicZhaLightBar extends ScenicZhaLightBarBase {
 
     const note = unavailable
       ? unresponsive
-        ? "Not responding"
-        : "Unavailable"
+        ? t("state_not_responding", this._hass)
+        : t("state_unavailable", this._hass)
       : useGroupCounts && offlineCount > 0
-        ? `${offlineCount} ${offlineCount === 1 ? "light" : "lights"} offline`
+        ? t(offlineCount === 1 ? "state_light_offline" : "state_lights_offline", this._hass, { n: offlineCount })
         : "";
 
     const sliderPct =
@@ -688,14 +689,14 @@ export class ScenicZhaLightBar extends ScenicZhaLightBarBase {
       <div class=${cardClasses} style=${styleMap(cardStyles)}>
         <div class="top">
           ${cfg.back
-            ? html`<button type="button" class="back" aria-label="Back" @click=${this._onBackClick}><ha-icon icon="mdi:arrow-left"></ha-icon></button>`
+            ? html`<button type="button" class="back" aria-label=${t("common_back", this._hass)} @click=${this._onBackClick}><ha-icon icon="mdi:arrow-left"></ha-icon></button>`
             : nothing}
           <button
             type="button"
             class="badge light"
             ?disabled=${unavailable}
             aria-pressed=${String(shownOn)}
-            aria-label=${`Toggle ${name}`}
+            aria-label=${t("state_toggle_name", this._hass, { name })}
             @click=${this._onToggleClick}
           >
             <ha-icon class="room-ic" icon=${icon}></ha-icon>
@@ -712,7 +713,9 @@ export class ScenicZhaLightBar extends ScenicZhaLightBarBase {
           step="1"
           ?hidden=${!dimmable}
           ?disabled=${unavailable}
-          aria-label=${`Brightness of ${name}`}
+          aria-label=${t("state_brightness_of_name", this._hass, { name })}
+          aria-valuetext=${unavailable ? t("state_unavailable", this._hass) : shownOn ? `${sliderPct}%` : t("state_off", this._hass)}
+          value=${sliderVal != null ? String(sliderVal) : nothing}
           .value=${sliderVal != null ? live(String(sliderVal)) : nothing}
           style=${`--pct: ${sliderPct}%`}
           @input=${this._onSliderInput}

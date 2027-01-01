@@ -12,6 +12,7 @@ import {
   shiftHue,
 } from "./colors.ts";
 import { DOMAIN, mk } from "./constants.ts";
+import { t, type TranslationKey } from "./i18n.ts";
 import {
   DEFAULT_SMART_TRANSITION,
   DEFAULT_SPEED,
@@ -42,7 +43,7 @@ import {
 } from "./library.ts";
 import { chipButton, confirmAction, openSheet, sheetFooter, textButton } from "./sheet.ts";
 import { shared } from "./state.ts";
-import { activeZoneScene, catchToast, errorText, findZone, lastSetup, roomSceneKeys, toast, waitForZoneScene } from "./store.ts";
+import { activeZoneScene, errorText, findZone, lastSetup, roomSceneKeys, toast, waitForZoneScene } from "./store.ts";
 import { CHIP_CSS, RANGE_SLIDER_CSS } from "./styles.ts";
 import type {
   ColorTemperature,
@@ -117,12 +118,12 @@ type PreviewMessage = {
 
 let pendingEditorOpen: object | null = null;
 
-const NEW_TITLES: Record<EditorKind, string> = {
-  dynamic: "New dynamic",
-  static: "New static",
-  smart: "New 24hr",
-  effect: "New effect",
-  saved: "Save current lights",
+const NEW_TITLE_KEYS: Record<EditorKind, TranslationKey> = {
+  dynamic: "editor_new_dynamic",
+  static: "editor_new_static",
+  smart: "editor_new_smart",
+  effect: "editor_new_effect",
+  saved: "editor_new_saved",
 };
 
 /**
@@ -368,8 +369,12 @@ class ScenicZhaSceneEditor extends LitElement {
       base: "candle",
       bri: 100,
     };
-    this.sheetTitle = mode === "new" ? NEW_TITLES[resolvedKind] : mode === "add" ? `Add ${name}` : `Change ${name}`;
-    this.saveLabel = mode === "add" ? "Add" : "Save";
+    this.sheetTitle = mode === "new"
+      ? t(NEW_TITLE_KEYS[resolvedKind], hass)
+      : mode === "add"
+        ? t("editor_add_name", hass, { name })
+        : t("editor_change_name", hass, { name });
+    this.saveLabel = mode === "add" ? t("common_add", hass) : t("common_save", hass);
     if (this.kind === "static" || this.kind === "dynamic") {
       this.f.colours = scene
         ? stops.slice(0, this.kind === "static" ? 1 : 9)
@@ -417,7 +422,7 @@ class ScenicZhaSceneEditor extends LitElement {
         } catch (err) {
           if (pendingEditorOpen === token) {
             pendingEditorOpen = null;
-            toast(errorText(err));
+            toast(errorText(err, this.hass));
           }
           return false;
         }
@@ -586,7 +591,7 @@ class ScenicZhaSceneEditor extends LitElement {
       this.tried = key;
       this.previewed = true;
       const p = Promise.resolve(this.hass.callWS(msg))
-        .catch((err) => toast(errorText(err)))
+        .catch((err) => toast(errorText(err, this.hass)))
         .finally(() => {
           if (this.previewPromise === p) this.previewPromise = null;
         });
@@ -604,7 +609,9 @@ class ScenicZhaSceneEditor extends LitElement {
     if (pending) await pending;
     if (!this.previewed) return;
     this.previewed = false;
-    await catchToast(this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore }));
+    await Promise.resolve(this.hass.callWS({ type: `${DOMAIN}/end_preview`, zone_id: this.zid, restore })).catch((err) =>
+      toast(errorText(err, this.hass)),
+    );
   }
 
   sync(): void {
@@ -618,7 +625,7 @@ class ScenicZhaSceneEditor extends LitElement {
           ? Boolean(this.scene?.global_customized)
           : Boolean(this.scene?.customized);
       this.resetBtn.hidden = !canReset;
-      this.resetBtn.textContent = this.scope === "global" ? "Reset to built-in" : "Reset";
+      this.resetBtn.textContent = t(this.scope === "global" ? "editor_reset_to_builtin" : "common_reset", this.hass);
     }
   }
 
@@ -635,14 +642,14 @@ class ScenicZhaSceneEditor extends LitElement {
         max: this.ctMax,
         step: 100,
         value: clampedK,
-        ariaLabel: "White temperature",
+        ariaLabel: t("editor_white_temp", this.hass),
         onInput: (k: number) => {
           onChange(k);
           readout.textContent = `${k} K`;
           this.queuePreview();
         },
       });
-      return row("White", wrap, readout);
+      return row(t("editor_white", this.hass), wrap, readout);
     };
     const select = (
       items: ReadonlyArray<readonly [string, string]>,
@@ -661,14 +668,14 @@ class ScenicZhaSceneEditor extends LitElement {
     const isGlobal = this.isBuiltinEdit && this.scope === "global";
     const rows: HTMLElement[] = [
       row(
-        "Name",
+        t("editor_name", this.hass),
         mk("input", {
           className: "grow",
           value: isGlobal ? this.defaultName : f.name,
           maxLength: 50,
           autocomplete: "off",
           disabled: isGlobal,
-          title: isGlobal ? "Built-in scenes keep their standard name across all rooms" : "",
+          title: isGlobal ? t("editor_builtin_name_hint", this.hass) : "",
           oninput: (e: Event) => {
             f.name = (e.target as HTMLInputElement).value;
             if (this.saveBtn) {
@@ -700,17 +707,18 @@ class ScenicZhaSceneEditor extends LitElement {
         return chip;
       });
       rows.push(
-        mk("div", { className: "r" }, mk("span", { textContent: "Lights" }), mk("div", { className: "presets" }, ...chips)),
+        mk("div", { className: "r" }, mk("span", { textContent: t("editor_lights", this.hass) }), mk("div", { className: "presets" }, ...chips)),
       );
     }
     if (this.isBuiltinEdit) {
       const scopeOptions: ReadonlyArray<readonly [EditorScope, string]> = [
-        ["zone", "This room"],
-        ["global", "All rooms"],
+        ["zone", t("editor_this_room", this.hass)],
+        ["global", t("editor_all_rooms", this.hass)],
       ];
+      const appliesToLabel = t("editor_applies_to", this.hass);
       const seg = mk(
         "div",
-        { className: "seg", role: "radiogroup", ariaLabel: "Applies to" },
+        { className: "seg", role: "radiogroup", ariaLabel: appliesToLabel },
         ...scopeOptions.map(([val, label]) => {
           const btn = mk("button", {
             type: "button",
@@ -734,7 +742,8 @@ class ScenicZhaSceneEditor extends LitElement {
           return btn;
         }),
       );
-      rows.unshift(mk("div", { className: "r" }, mk("span", { textContent: "Applies to" }), seg));
+      seg.setAttribute("aria-label", appliesToLabel);
+      rows.unshift(mk("div", { className: "r" }, mk("span", { textContent: appliesToLabel }), seg));
     }
     if (kind === "static" || kind === "dynamic") {
       const showColor = kind === "dynamic" || this.hasColor;
@@ -750,20 +759,21 @@ class ScenicZhaSceneEditor extends LitElement {
         this.selectedStop = Math.max(0, Math.min(f.colours.length - 1, idx));
         stopWraps.forEach((w, j) => w.setAttribute("data-active", String(j === this.selectedStop)));
         const stop = f.colours[this.selectedStop];
-        if (dynBriSub) dynBriSub.textContent = `Colour ${this.selectedStop + 1}`;
+        if (dynBriSub) dynBriSub.textContent = t("editor_colour_n", this.hass, { n: this.selectedStop + 1 });
         if (dynBriInput) {
           dynBriInput.value = String(stop.brightness);
-          dynBriInput.setAttribute("aria-label", `Brightness of colour ${this.selectedStop + 1}`);
+          dynBriInput.setAttribute("aria-label", t("editor_brightness_of_colour", this.hass, { n: this.selectedStop + 1 }));
         }
         dynBriSync?.(stop.brightness);
         if (dynBriReadout) dynBriReadout.textContent = `${stop.brightness}%`;
       };
       const colorInputs: HTMLInputElement[] = showColor
-        ? f.colours.map((c, i) =>
-            mk("input", {
+        ? f.colours.map((c, i) => {
+            const label = t("editor_colour_n", this.hass, { n: i + 1 });
+            const inp = mk("input", {
               type: "color",
               value: hex(c.rgb),
-              ariaLabel: `Colour ${i + 1}`,
+              ariaLabel: label,
               onfocus: () => {
                 if (kind === "dynamic" && this.selectedStop !== i) syncSelectedStop(i);
               },
@@ -774,8 +784,10 @@ class ScenicZhaSceneEditor extends LitElement {
                 if (kind === "dynamic" && this.selectedStop !== i) syncSelectedStop(i);
                 this.queuePreview();
               },
-            }),
-          )
+            });
+            inp.setAttribute("aria-label", label);
+            return inp;
+          })
         : [];
       if (showColor) {
         if (kind === "dynamic") {
@@ -787,12 +799,13 @@ class ScenicZhaSceneEditor extends LitElement {
             });
             return wrap;
           });
+          const removeStopAria = t("editor_remove_selected_colour_stop", this.hass);
           const minusBtn = mk("button", {
             type: "button",
             className: "stop-btn",
             textContent: "−",
-            title: "Remove selected stop",
-            ariaLabel: "Remove selected colour stop",
+            title: t("editor_remove_selected_stop", this.hass),
+            ariaLabel: removeStopAria,
             disabled: f.colours.length <= 1,
             onclick: () => {
               if (f.colours.length <= 1) return;
@@ -803,12 +816,14 @@ class ScenicZhaSceneEditor extends LitElement {
               this.queuePreview();
             },
           });
+          minusBtn.setAttribute("aria-label", removeStopAria);
+          const addStopLabel = t("editor_add_colour_stop", this.hass);
           const plusBtn = mk("button", {
             type: "button",
             className: "stop-btn",
             textContent: "+",
-            title: "Add colour stop",
-            ariaLabel: "Add colour stop",
+            title: addStopLabel,
+            ariaLabel: addStopLabel,
             disabled: f.colours.length >= 9,
             onclick: () => {
               if (f.colours.length >= 9) return;
@@ -820,16 +835,17 @@ class ScenicZhaSceneEditor extends LitElement {
               this.queuePreview();
             },
           });
+          plusBtn.setAttribute("aria-label", addStopLabel);
           rows.push(
             mk(
               "div",
               { className: "r" },
-              mk("span", { textContent: f.colours.length > 1 ? "Colours" : "Colour" }),
+              mk("span", { textContent: t(f.colours.length > 1 ? "editor_colours" : "editor_colour", this.hass) }),
               mk("div", { className: "stops" }, ...stopWraps, minusBtn, plusBtn),
             ),
           );
         } else {
-          rows.push(row("Colour", ...colorInputs));
+          rows.push(row(t("editor_colour", this.hass), ...colorInputs));
         }
       }
       // Select the dynamic Speed slider by `ariaLabel === "Speed"` in tests,
@@ -841,7 +857,7 @@ class ScenicZhaSceneEditor extends LitElement {
           max: 100,
           step: 1,
           value: f.colours[0].brightness,
-          ariaLabel: "Brightness",
+          ariaLabel: t("editor_brightness", this.hass),
           onInput: (v: number) => {
             f.colours[0].brightness = v;
             if (this.ct) this.ct = { kelvin: this.ct.kelvin, brightness: v };
@@ -849,15 +865,15 @@ class ScenicZhaSceneEditor extends LitElement {
             this.queuePreview();
           },
         });
-        rows.push(row("Brightness", wrap, briReadout));
+        rows.push(row(t("editor_brightness", this.hass), wrap, briReadout));
       } else {
         const stop = f.colours[this.selectedStop];
         let dynBriLabel: HTMLSpanElement;
         if (f.colours.length > 1) {
-          dynBriSub = mk("span", { className: "r-sub", textContent: `Colour ${this.selectedStop + 1}` });
-          dynBriLabel = mk("span", { className: "r-lbl" }, mk("span", { textContent: "Brightness" }), dynBriSub);
+          dynBriSub = mk("span", { className: "r-sub", textContent: t("editor_colour_n", this.hass, { n: this.selectedStop + 1 }) });
+          dynBriLabel = mk("span", { className: "r-lbl" }, mk("span", { textContent: t("editor_brightness", this.hass) }), dynBriSub);
         } else {
-          dynBriLabel = mk("span", { textContent: "Brightness" });
+          dynBriLabel = mk("span", { textContent: t("editor_brightness", this.hass) });
         }
         const readoutEl = mk("span", { className: "val-lbl", textContent: `${stop.brightness}%` });
         dynBriReadout = readoutEl;
@@ -870,7 +886,7 @@ class ScenicZhaSceneEditor extends LitElement {
           max: 100,
           step: 1,
           value: stop.brightness,
-          ariaLabel: `Brightness of colour ${this.selectedStop + 1}`,
+          ariaLabel: t("editor_brightness_of_colour", this.hass, { n: this.selectedStop + 1 }),
           onInput: (v: number) => {
             const cur = f.colours[this.selectedStop];
             cur.brightness = v;
@@ -890,14 +906,14 @@ class ScenicZhaSceneEditor extends LitElement {
           max: stepCount,
           step: 1,
           value: initialStep,
-          ariaLabel: "Speed",
+          ariaLabel: t("editor_speed", this.hass),
           ticks: stepCount,
           onInput: (v: number) => {
             f.speed = dynamicSpeedFromStep(v);
             speedReadout.textContent = `${v} / ${stepCount}`;
           },
         });
-        rows.push(row("Speed", wrap, speedReadout));
+        rows.push(row(t("editor_speed", this.hass), wrap, speedReadout));
       }
       if (kind === "static" && this.hasCt) {
         rows.push(
@@ -918,7 +934,7 @@ class ScenicZhaSceneEditor extends LitElement {
           : [];
         rows.push(
           row(
-            "Effect",
+            t("editor_effect", this.hass),
             select(
               baseItems,
               f.base,
@@ -940,7 +956,7 @@ class ScenicZhaSceneEditor extends LitElement {
       const presets = filterEffectPresets(this.presetsByBase?.get(f.base), f.base, this.hasColor);
       const presetButtons = presets.map((p) =>
         chipButton(
-          p.chip_name || p.name || "Default",
+          p.chip_name || p.name || t("common_default", this.hass),
           () => {
             this._applyEffectSource(p, this.fx.rgb ?? undefined);
             this.renderForm();
@@ -951,7 +967,7 @@ class ScenicZhaSceneEditor extends LitElement {
       );
       if (presetButtons.length) {
         rows.push(
-          mk("div", { className: "r" }, mk("span", { textContent: "Presets" }), mk("div", { className: "presets" }, ...presetButtons)),
+          mk("div", { className: "r" }, mk("span", { textContent: t("editor_presets", this.hass) }), mk("div", { className: "presets" }, ...presetButtons)),
         );
       }
       const syncPresetActive = (): void => {
@@ -960,17 +976,19 @@ class ScenicZhaSceneEditor extends LitElement {
       let colorInput: HTMLInputElement | null = null;
       if (this.hasColor) {
         const initialRgb: RgbTuple = (fx.white ? kelvinToRgb(fx.kelvin) : fx.rgb) ?? [255, 170, 90];
+        const colourLabel = t("editor_colour", this.hass);
         colorInput = mk("input", {
           type: "color",
           value: hex(initialRgb),
-          ariaLabel: "Colour",
+          ariaLabel: colourLabel,
           oninput: (e: Event) => {
             Object.assign(fx, { white: false, xy: null, rgb: rgbOf((e.target as HTMLInputElement).value) });
             syncPresetActive();
             this.queuePreview();
           },
         });
-        rows.push(row("Colour", colorInput));
+        colorInput.setAttribute("aria-label", colourLabel);
+        rows.push(row(colourLabel, colorInput));
       }
       if (this.hasCt) {
         rows.push(
@@ -987,14 +1005,14 @@ class ScenicZhaSceneEditor extends LitElement {
         max: 100,
         step: 1,
         value: f.bri,
-        ariaLabel: "Brightness",
+        ariaLabel: t("editor_brightness", this.hass),
         onInput: (v: number) => {
           f.bri = v;
           briReadout.textContent = `${v}%`;
           this.queuePreview();
         },
       });
-      rows.push(row("Brightness", briWrap, briReadout));
+      rows.push(row(t("editor_brightness", this.hass), briWrap, briReadout));
       const range = this.range();
       const initialStep = nearestEffectSpeedStep(f.speed, range);
       const speedReadout = mk("span", { className: "val-lbl", textContent: `${initialStep} / ${EFFECT_SPEED_STEPS}` });
@@ -1003,7 +1021,7 @@ class ScenicZhaSceneEditor extends LitElement {
         max: EFFECT_SPEED_STEPS,
         step: 1,
         value: initialStep,
-        ariaLabel: "Speed",
+        ariaLabel: t("editor_speed", this.hass),
         ticks: EFFECT_SPEED_STEPS,
         onInput: (step: number) => {
           f.speed = effectSpeedFromStep(step, range);
@@ -1011,7 +1029,7 @@ class ScenicZhaSceneEditor extends LitElement {
           this.queuePreview();
         },
       });
-      rows.push(row("Speed", wrap, speedReadout));
+      rows.push(row(t("editor_speed", this.hass), wrap, speedReadout));
     }
     if (kind === "saved" && this.scene) {
       const savedScene = this.scene;
@@ -1019,7 +1037,7 @@ class ScenicZhaSceneEditor extends LitElement {
         mk(
           "div",
           {},
-          textButton("Update to current lights", () => {
+          textButton(t("editor_update_current_lights", this.hass), () => {
             void this.send({
               type: `${DOMAIN}/save_captured_scene`,
               zone_id: this.zid,
@@ -1056,10 +1074,10 @@ class ScenicZhaSceneEditor extends LitElement {
     const { slots } = this.f;
     sortSmartSlots(slots);
     const fmtTransition = (sec: number): string => {
-      if (sec <= 0) return "Instant";
-      if (sec < 60) return `${sec} s`;
+      if (sec <= 0) return t("editor_instant", this.hass);
+      if (sec < 60) return t("editor_sec", this.hass, { n: sec });
       const m = sec / 60;
-      return `${Number.isInteger(m) ? m : m.toFixed(1)} min`;
+      return t("editor_min", this.hass, { n: Number.isInteger(m) ? m : m.toFixed(1) });
     };
     const computeMax = (): number => {
       const gap = smartFixedMinGapSeconds(slots);
@@ -1077,7 +1095,7 @@ class ScenicZhaSceneEditor extends LitElement {
       max: maxSec,
       step: maxSec >= 60 ? 5 : 1,
       value: this.f.transition,
-      ariaLabel: "Transition duration",
+      ariaLabel: t("editor_transition_duration", this.hass),
       disabled: maxSec === 0,
       onInput: (raw: number) => {
         const v = Math.max(0, Math.min(maxSec, Math.round(raw || 0)));
@@ -1095,8 +1113,8 @@ class ScenicZhaSceneEditor extends LitElement {
       tSync(this.f.transition, 0, maxSec, maxSec === 0);
       tReadout.textContent = fmtTransition(this.f.transition);
     };
-    rows.push(mk("label", { className: "r" }, mk("span", { textContent: "Transition" }), tWrap, tReadout));
-    rows.push(mk("div", { className: "r" }, mk("span", { textContent: "Times" })));
+    rows.push(mk("label", { className: "r" }, mk("span", { textContent: t("editor_transition", this.hass) }), tWrap, tReadout));
+    rows.push(mk("div", { className: "r" }, mk("span", { textContent: t("editor_times", this.hass) })));
     const slotsWrap = mk("div", { className: "slots" });
     const rowEntries: SlotRowEntry[] = [];
     // Keep slot row DOM nodes in insertion order while editing via CSS flex `order`
@@ -1130,9 +1148,9 @@ class ScenicZhaSceneEditor extends LitElement {
         : [...this.options, [slot.scene_key, slot.scene_key]];
       const when = select(
         [
-          ["time", "Clock"],
-          ["sunrise", "Sunrise"],
-          ["sunset", "Sunset"],
+          ["time", t("editor_clock", this.hass)],
+          ["sunrise", t("editor_sunrise", this.hass)],
+          ["sunset", t("editor_sunset", this.hass)],
         ],
         slot.kind,
         (nextKind: string) => {
@@ -1170,59 +1188,74 @@ class ScenicZhaSceneEditor extends LitElement {
           syncSlotOrder();
         }
       };
+      const timeLabel = t("editor_time", this.hass);
+      const offsetLabel = t("editor_offset_minutes", this.hass);
       const at: HTMLElement[] =
         slot.kind === "time"
           ? [
-              mk("input", {
-                type: "time",
-                value: formatSlotTime(slot.hour, slot.minute),
-                ariaLabel: "Time",
-                oninput: onTime,
-                onchange: onTime,
-                onblur: (e: Event) => {
-                  const inputEl = e.target as HTMLInputElement;
-                  if (!parseSlotTime(inputEl.value)) inputEl.value = formatSlotTime(slot.hour, slot.minute);
-                },
-              }),
+              (() => {
+                const inp = mk("input", {
+                  type: "time",
+                  value: formatSlotTime(slot.hour, slot.minute),
+                  ariaLabel: timeLabel,
+                  oninput: onTime,
+                  onchange: onTime,
+                  onblur: (e: Event) => {
+                    const inputEl = e.target as HTMLInputElement;
+                    if (!parseSlotTime(inputEl.value)) inputEl.value = formatSlotTime(slot.hour, slot.minute);
+                  },
+                });
+                inp.setAttribute("aria-label", timeLabel);
+                return inp;
+              })(),
             ]
           : [
-              mk("input", {
-                type: "number",
-                step: "5",
-                min: "-720",
-                max: "720",
-                value: String(slot.offset_minutes),
-                ariaLabel: "Offset in minutes",
-                oninput: (e: Event) => {
-                  const raw = String((e.target as HTMLInputElement).value ?? "").trim();
-                  if (raw === "") return;
-                  const num = Number(raw);
-                  if (!Number.isFinite(num)) return;
-                  const next = Math.max(-720, Math.min(720, Math.trunc(num)));
-                  if (next !== slot.offset_minutes) {
-                    slot.offset_minutes = next;
-                    syncSlotOrder();
-                  }
-                },
-                onchange: commitOffset,
-                onblur: commitOffset,
-              }),
-              mk("span", { textContent: "min" }),
+              (() => {
+                const inp = mk("input", {
+                  type: "number",
+                  step: "5",
+                  min: "-720",
+                  max: "720",
+                  value: String(slot.offset_minutes),
+                  ariaLabel: offsetLabel,
+                  oninput: (e: Event) => {
+                    const raw = String((e.target as HTMLInputElement).value ?? "").trim();
+                    if (raw === "") return;
+                    const num = Number(raw);
+                    if (!Number.isFinite(num)) return;
+                    const next = Math.max(-720, Math.min(720, Math.trunc(num)));
+                    if (next !== slot.offset_minutes) {
+                      slot.offset_minutes = next;
+                      syncSlotOrder();
+                    }
+                  },
+                  onchange: commitOffset,
+                  onblur: commitOffset,
+                });
+                inp.setAttribute("aria-label", offsetLabel);
+                return inp;
+              })(),
+              mk("span", { textContent: t("editor_min_unit", this.hass) }),
             ];
+      const removeTimeLabel = t("editor_remove_time", this.hass);
       const removeBtn =
         slots.length > 2
           ? [
-              mk("button", {
-                type: "button",
-                title: "Remove time",
-                ariaLabel: "Remove time",
-                innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`,
-                onclick: () => {
-                  const idx = slots.indexOf(slot);
-                  if (idx >= 0) slots.splice(idx, 1);
-                  this.renderForm();
-                },
-              }),
+              (() => {
+                const btn = mk("button", {
+                  type: "button",
+                  title: removeTimeLabel,
+                  ariaLabel: removeTimeLabel,
+                  innerHTML: `<ha-icon icon="mdi:close"></ha-icon>`,
+                  onclick: () => {
+                    const idx = slots.indexOf(slot);
+                    if (idx >= 0) slots.splice(idx, 1);
+                    this.renderForm();
+                  },
+                });
+                btn.setAttribute("aria-label", removeTimeLabel);
+                return btn;
+              })(),
             ]
           : [];
       const rowEl = mk(
@@ -1249,7 +1282,7 @@ class ScenicZhaSceneEditor extends LitElement {
         mk(
           "div",
           {},
-          textButton("Add time", () => {
+          textButton(t("editor_add_time", this.hass), () => {
             const used = new Set(slots.filter((s): s is SmartTimeSlot => isValidFixedSlotTime(s)).map((s) => s.hour));
             let hour = 12;
             while (used.has(hour) && used.size < 24) hour = (hour + 1) % 24;
@@ -1369,11 +1402,11 @@ class ScenicZhaSceneEditor extends LitElement {
     const isGlobal = this.scope === "global";
     const name = isGlobal ? this.defaultName : s.name || s.key;
     const question = isGlobal
-      ? `Reset ${name} to the built-in default for all rooms?`
+      ? t("editor_reset_all_rooms_confirm", this.hass, { name })
       : s.global_customized
-        ? `Reset ${name} in this room to the All rooms setting?`
-        : `Reset ${name} in this room to the built-in default?`;
-    if (!(await confirmAction(question, "Reset"))) return;
+        ? t("editor_reset_to_global_confirm", this.hass, { name })
+        : t("editor_reset_room_confirm", this.hass, { name });
+    if (!(await confirmAction(question, t("common_reset", this.hass), { lang: this.hass }))) return;
     const live = activeZoneScene(this.hass, this.zid, this.selectEntityId)?.key === s.key;
     const msg: PreviewMessage = {
       type: `${DOMAIN}/save_zone_scene`,
@@ -1390,8 +1423,8 @@ class ScenicZhaSceneEditor extends LitElement {
     const s = this.scene;
     if (!s) return;
     const name = s.name || s.key;
-    const question = s.kind === "saved" ? `Delete ${name}?` : `Delete ${name} from all rooms?`;
-    if (!(await confirmAction(question, "Delete"))) return;
+    const question = t(s.kind === "saved" ? "editor_delete_confirm" : "editor_delete_all_rooms_confirm", this.hass, { name });
+    if (!(await confirmAction(question, t("common_delete", this.hass), { lang: this.hass }))) return;
     if (s.kind === "saved") {
       void this.send({ type: `${DOMAIN}/delete_captured_scene`, zone_id: this.zid, scene_key: s.key });
     } else if (s.kind === "smart") {
@@ -1426,7 +1459,7 @@ class ScenicZhaSceneEditor extends LitElement {
       this._savedOrDeleted = true;
       this.sheet?.close();
     } catch (err) {
-      toast(errorText(err));
+      toast(errorText(err, this.hass));
       this.busy = false;
       this.sync();
     }
@@ -1441,7 +1474,7 @@ class ScenicZhaSceneEditor extends LitElement {
         await this.hass.callService("select", "select_option", { option: name }, { entity_id: this.selectEntityId });
       }
     } catch (err) {
-      toast(errorText(err));
+      toast(errorText(err, this.hass));
     }
   }
 }
@@ -1466,7 +1499,7 @@ async function openSceneEditor(
 
   const delBtn =
     editor.mode !== "new" && editor.own
-      ? textButton("Delete", () => {
+      ? textButton(t("common_delete", hass), () => {
           void editor.removeScene();
         }, "var(--error-color, #db4437)")
       : null;
@@ -1477,9 +1510,9 @@ async function openSceneEditor(
       }, "var(--error-color, #db4437)")
     : null;
   if (resetBtn) resetBtn.style.marginRight = "auto";
-  const cancelBtn = textButton("Cancel", async () => {
+  const cancelBtn = textButton(t("common_cancel", hass), async () => {
     if (editor.busy) return;
-    if (editor._isDirty() && !(await confirmAction("Discard unsaved changes?", "Discard"))) return;
+    if (editor._isDirty() && !(await confirmAction(t("editor_discard_confirm", hass), t("common_discard", hass), { lang: hass }))) return;
     editor._cancelledViaBtn = true;
     editor.sheet?.close();
     editor.back?.();
@@ -1493,7 +1526,7 @@ async function openSceneEditor(
 
   const beforeClose = async (): Promise<boolean> => {
     if (editor.busy) return false;
-    if (editor._isDirty()) return confirmAction("Discard unsaved changes?", "Discard");
+    if (editor._isDirty()) return confirmAction(t("editor_discard_confirm", hass), t("common_discard", hass), { lang: hass });
     return true;
   };
   const sheet = openSheet({ title: editor.sheetTitle, body: editor, footer, wide: true, beforeClose });

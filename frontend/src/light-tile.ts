@@ -1,7 +1,9 @@
 import { css, html, nothing, unsafeCSS, type CSSResultGroup, type PropertyValues, type TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
 import { styleMap } from "lit/directives/style-map.js";
 import { AMBER, inkFor } from "./colors.ts";
 import { PICK_UP_MS } from "./constants.ts";
+import { t } from "./i18n.ts";
 import { ScenicZhaLightBarBase } from "./light-bar.ts";
 import { lampScene } from "./store.ts";
 import { FOCUS_CSS, ICON_BADGE_CSS, TACTILE_CSS } from "./styles.ts";
@@ -203,8 +205,37 @@ export class ScenicZhaLightTile extends ScenicZhaLightBarBase {
         translate: none;
         box-shadow: var(--tt-rim);
       }
-      :host([editing]) .state {
+      :host([editing]) .state,
+      :host([editing]) .sr-dim {
         display: none;
+      }
+      .sr-dim {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+        opacity: 0;
+        accent-color: rgb(var(--light-rgb));
+      }
+      .sr-dim:focus {
+        outline: none;
+      }
+      .sr-dim:focus-visible {
+        left: 8px;
+        right: 8px;
+        bottom: 4px;
+        width: auto;
+        height: 14px;
+        clip-path: none;
+        opacity: 1;
+        z-index: 2;
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+        border-radius: 7px;
       }
       :host(.dragging) .lt {
         cursor: grabbing;
@@ -274,7 +305,7 @@ export class ScenicZhaLightTile extends ScenicZhaLightBarBase {
         this._drag ||
         this.hasAttribute("editing") ||
         ev.button !== 0 ||
-        target?.closest(".light") ||
+        target?.closest(".light, .sr-dim") ||
         card.classList.contains("unavailable") ||
         !this._memberDimmable(id, this._hass?.states[id])
       ) {
@@ -387,9 +418,24 @@ export class ScenicZhaLightTile extends ScenicZhaLightBarBase {
 
   private _onCardClick(ev: Event): void {
     const target = ev.target as Element | null;
-    if (target?.closest(".light")) return;
+    if (target?.closest(".light, .sr-dim")) return;
     ev.stopPropagation();
     this._openTile();
+  }
+
+  private _onSrDimKeyDown(ev: KeyboardEvent): void {
+    if (
+      ev.key === "ArrowUp" ||
+      ev.key === "ArrowRight" ||
+      ev.key === "ArrowDown" ||
+      ev.key === "ArrowLeft" ||
+      ev.key === "PageUp" ||
+      ev.key === "PageDown" ||
+      ev.key === "Home" ||
+      ev.key === "End"
+    ) {
+      ev.stopPropagation();
+    }
   }
 
   protected override updated(changed: PropertyValues): void {
@@ -405,22 +451,30 @@ export class ScenicZhaLightTile extends ScenicZhaLightBarBase {
     if (!this._config) return nothing;
     const cfg = this._barConfig;
     const s = this._viewState ?? this._reconcileAndBuildState();
-    const { entityState, unavailable, unresponsive, actualOn, dragged, pct, shownOn, rgb, name, icon } = s;
+    const { entityState, unavailable, unresponsive, actualOn, pending, dragged, pct, shownOn, rgb, name, icon } = s;
 
     const plug = Boolean(cfg.plug);
     const dimmable = !plug && this._memberDimmable(cfg.entity, entityState);
     const level = dimmable ? (dragged ?? pct) : 0;
     this._pct = actualOn ? pct : 0;
 
+    const sliderPct =
+      this._dragging != null && !unavailable
+        ? this._dragging
+        : unavailable
+          ? 0
+          : (dragged ?? (pending?.on === false ? 0 : actualOn ? pct : 0));
+    const sliderVal = this._dragging != null && !unavailable ? null : sliderPct || 1;
+
     const stateText = unavailable
       ? unresponsive
-        ? "Not responding"
-        : "Unavailable"
+        ? t("state_not_responding", this._hass)
+        : t("state_unavailable", this._hass)
       : !shownOn
-        ? "Off"
+        ? t("state_off", this._hass)
         : level
           ? `${level}%`
-          : "On";
+          : t("state_on", this._hass);
 
     const cardClasses = [
       "lt",
@@ -447,7 +501,7 @@ export class ScenicZhaLightTile extends ScenicZhaLightBarBase {
           class="badge bulb light"
           ?disabled=${unavailable}
           aria-pressed=${String(shownOn)}
-          aria-label=${`Toggle ${name}`}
+          aria-label=${t("state_toggle_name", this._hass, { name })}
           @click=${this._onLightClick}
         >
           <ha-icon class="lamp-ic" icon=${icon}></ha-icon>
@@ -455,12 +509,32 @@ export class ScenicZhaLightTile extends ScenicZhaLightBarBase {
         <button
           type="button"
           class="meta"
-          aria-label=${`Open ${name}`}
+          aria-label=${t("state_open_name", this._hass, { name })}
           @click=${this._onMetaClick}
         >
           <span class="name">${name}</span>
           <span class="state">${stateText}</span>
         </button>
+        ${dimmable && !unavailable
+          ? html`
+              <input
+                type="range"
+                class="sr-dim"
+                min="1"
+                max="100"
+                step="1"
+                value=${sliderVal != null ? String(sliderVal) : nothing}
+                .value=${sliderVal != null ? live(String(sliderVal)) : nothing}
+                aria-label=${t("state_brightness_of_name", this._hass, { name })}
+                aria-valuetext=${shownOn ? `${sliderPct}%` : t("state_off", this._hass)}
+                @input=${this._onSliderInput}
+                @change=${this._onSliderChange}
+                @keydown=${this._onSrDimKeyDown}
+                @click=${(e: Event) => e.stopPropagation()}
+                @pointerdown=${(e: Event) => e.stopPropagation()}
+              />
+            `
+          : nothing}
         <slot></slot>
       </div>
     `;

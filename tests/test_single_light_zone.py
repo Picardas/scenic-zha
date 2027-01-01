@@ -110,6 +110,7 @@ async def test_single_light_entities_palette_and_standard_unicast(
         "dd92_custom:b": ("scene.zone_group_custom_b", group_device.id),
         "scenic_zha_scenes": ("sensor.scenic_zha_scenes", None),
         "scenic_zha_library": ("sensor.scenic_zha_library", None),
+        "scenic_zha_health": ("sensor.scenic_zha_health", None),
         IEEE: ("select.lamp_01_scene", lamp_light.device_id),
         f"{IEEE}_dynamic": ("switch.lamp_01_dynamic_playback", lamp_light.device_id),
         f"{IEEE}_custom:a": ("scene.lamp_01_custom_a", lamp_light.device_id),

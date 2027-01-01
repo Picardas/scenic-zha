@@ -1,6 +1,7 @@
 import { css, html, nothing, type CSSResultGroup, type PropertyValues, type TemplateResult } from "lit";
 import { ScenicZhaCard } from "./base-card.ts";
 import { PENDING_MS, mk } from "./constants.ts";
+import { t } from "./i18n.ts";
 import {
   automationIcon,
   controlWidgetKind,
@@ -200,6 +201,7 @@ class ScenicZhaRoutine extends ScenicZhaCard {
 
   protected override render(): TemplateResult {
     const inSheet = Boolean(this._routineConfig?.sheet);
+    const editHaLabel = t("routine_edit_ha", this._hass);
     return html`
       <div class="top">
         <span class="badge auto-ic"><ha-icon></ha-icon></span>
@@ -207,21 +209,21 @@ class ScenicZhaRoutine extends ScenicZhaCard {
         <button
           type="button"
           class="ib pen"
-          title="Edit in Home Assistant"
-          aria-label="Edit in Home Assistant"
+          title=${editHaLabel}
+          aria-label=${editHaLabel}
           @click=${this._onPenClick}
         >
           <ha-icon icon="mdi:pencil"></ha-icon>
         </button>
         ${inSheet
-          ? html`<button type="button" class="ib close" aria-label="Close" @click=${this._onCloseClick}>
+          ? html`<button type="button" class="ib close" aria-label=${t("common_close", this._hass)} @click=${this._onCloseClick}>
               <ha-icon icon="mdi:close"></ha-icon>
             </button>`
           : nothing}
       </div>
       <div class="summary" hidden></div>
       <div class="rows">
-        <div class="row last"><span class="lb">Last ran</span><span class="val"></span></div>
+        <div class="row last"><span class="lb">${t("routine_last_ran", this._hass)}</span><span class="val"></span></div>
       </div>
     `;
   }
@@ -262,7 +264,7 @@ class ScenicZhaRoutine extends ScenicZhaCard {
     const rows = $(".rows");
     const last = $(".last");
     if (!pen || !badge || !icon || !name || !rows || !last) return;
-    const ctrl = makeRoutineControl({ id, isScript, getHass: () => this._hass });
+    const ctrl = makeRoutineControl({ id, isScript, getHass: () => this._hass, lang: this._hass });
     pen.before(ctrl);
     this._el = { badge, icon, name, summary, ctrl, pen, rows, last };
   }
@@ -280,7 +282,7 @@ class ScenicZhaRoutine extends ScenicZhaCard {
     const on = routineOn(id, st);
     icon.setAttribute("icon", automationIcon(id, st, item?.summary));
     name.textContent = label;
-    const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: cfg.zone_id });
+    const summaryText = formatRoutineSummary(item, { hass: this._hass, zoneId: cfg.zone_id, lang: this._hass });
     if (summary) {
       summary.textContent = summaryText;
       summary.hidden = !summaryText;
@@ -289,14 +291,15 @@ class ScenicZhaRoutine extends ScenicZhaCard {
     ctrl.disabled = unavailable;
     if (entityDomain(id) === "script") {
       ctrl.classList.toggle("on", on);
-      ctrl.setAttribute("aria-label", `Run ${label}`);
+      ctrl.title = t("common_run", this._hass);
+      ctrl.setAttribute("aria-label", t("routine_run_name", this._hass, { name: label }));
     } else {
       (ctrl as HaSwitchElement).checked = on;
-      ctrl.setAttribute("aria-label", `Toggle ${label}`);
+      ctrl.setAttribute("aria-label", t("routine_toggle_name", this._hass, { name: label }));
     }
     pen.hidden = !(admin && item?.config_id);
     const lastVal = last.querySelector(".val");
-    if (lastVal) lastVal.textContent = formatLastTriggered(st?.attributes?.last_triggered);
+    if (lastVal) lastVal.textContent = formatLastTriggered(st?.attributes?.last_triggered, this._hass);
     const rowIds = this._rowIds();
     for (const [ctrlId, node] of this._nodes) {
       if (!rowIds.includes(ctrlId)) {
@@ -392,7 +395,7 @@ class ScenicZhaRoutine extends ScenicZhaCard {
     };
 
     if (kind === "missing") {
-      node.widget.appendChild(mk("span", { className: "ctrl-missing", textContent: "Missing" }));
+      node.widget.appendChild(mk("span", { className: "ctrl-missing", textContent: t("routine_missing", this._hass) }));
       return;
     }
 
@@ -640,6 +643,10 @@ class ScenicZhaRoutine extends ScenicZhaCard {
 
     const kind = controlWidgetKind(ctrlId, st);
     if (node.kind !== kind) this._buildControlWidget(node, ctrlId, kind);
+    if (kind === "missing") {
+      const missingEl = node.widget.querySelector(".ctrl-missing");
+      if (missingEl) missingEl.textContent = t("routine_missing", this._hass);
+    }
     if (!st || kind === "missing" || !node.input) return;
 
     node.input.disabled = unavailable;

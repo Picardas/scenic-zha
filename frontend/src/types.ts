@@ -586,6 +586,7 @@ export interface HassConnection {
 export interface HomeAssistant {
   states: Record<string, HassEntity | undefined>;
   areas?: Record<string, HassArea | undefined>;
+  language?: string;
   locale?: HassLocale;
   user?: HassUser;
   config?: { state?: string; [key: string]: unknown };

@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing, type CSSResultGroup, type PropertyDeclarations, type PropertyValues, type TemplateResult } from "lit";
 import { ScenicZhaCard } from "./base-card.ts";
 import { CARD_RETRY_S, mk } from "./constants.ts";
+import { t } from "./i18n.ts";
 import { makeEditRow, watchRoomEntities, type RoomWatchHost } from "./room.ts";
 import { closeAllSheets } from "./sheet.ts";
 import { openPickers, openRoutineSheets, openSheets, shared } from "./state.ts";
@@ -235,6 +236,18 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
       for (const routine of openRoutineSheets) routine.hass = hass;
     }
     this._maybeCheckRooms(hass);
+    if (prev && hass && (hass.language !== prev.language || hass.locale?.language !== prev.locale?.language) && this._el) {
+      if (this._setup) {
+        if (!(this._setup.zones || []).length) this._build();
+        this._renderOverview();
+      } else if (!this._el.note.hidden) {
+        const starting = hass.config?.state !== "RUNNING";
+        this._note(
+          t(starting ? "app_starting" : "app_not_set_up", hass),
+          starting ? [] : [[t("app_open_integration", hass), "/config/integrations/integration/scenic_zha"]],
+        );
+      }
+    }
   }
 
   _maybeCheckRooms(hass: HomeAssistant | null): void {
@@ -320,8 +333,8 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     }, () => {
       const starting = this._hass?.config?.state !== "RUNNING";
       this._note(
-        starting ? "Scenic-ZHA is starting…" : "Scenic-ZHA isn't set up.",
-        starting ? [] : [["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"]],
+        t(starting ? "app_starting" : "app_not_set_up", this._hass),
+        starting ? [] : [[t("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"]],
       );
     });
   }
@@ -343,10 +356,10 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
     if (!this._setup) return;
     const zones = this._setup.zones || [];
     this._note(
-      zones.length ? "" : "No rooms yet. Create a ZHA group or configure Scenic-ZHA to add rooms.",
+      zones.length ? "" : t("app_no_rooms", this._hass),
       zones.length ? [] : [
-        ["Configure ZHA groups", "/config/zha/groups"],
-        ["Open Scenic-ZHA integration", "/config/integrations/integration/scenic_zha"],
+        [t("app_configure_zha_groups", this._hass), "/config/zha/groups"],
+        [t("app_open_integration", this._hass), "/config/integrations/integration/scenic_zha"],
       ],
     );
     const rooms = applyEntityOrder(defaultRoomOrder(zones), shared.data?.room_order, (z) => String(z.zone_id));
@@ -390,6 +403,8 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
           id: this._order[i].zone_id,
           icon: cfg?.icon || "mdi:lightbulb-group",
           name: cfg?.name || "",
+          handleTitle: t("room_drag_to_reorder", this._hass),
+          lang: this._hass,
           withHandle: i >= houseCount,
           focusable: i >= houseCount,
         });
@@ -406,9 +421,13 @@ class ScenicZhaApp extends ScenicZhaCard implements SharedCard, RoomWatchHost, R
       }, { handle: ".handle" });
       this._overviewSorter.sync();
     }
-    const head = mk("div", { className: "head" }, mk("h2", { textContent: "Rooms" }));
+    const head = mk("div", { className: "head" }, mk("h2", { textContent: t("app_rooms", this._hass) }));
     if (admin) {
-      const penBtn = makeEditPenButton(editing, { editLabel: "Edit order", doneLabel: "Done editing order" });
+      const penBtn = makeEditPenButton(editing, {
+        editLabel: t("app_edit_order", this._hass),
+        doneLabel: t("app_done_editing_order", this._hass),
+        lang: this._hass,
+      });
       penBtn.addEventListener("click", () => {
         const hadFocus = this.shadowRoot?.activeElement === penBtn;
         this._toggleEdit();
@@ -595,7 +614,7 @@ class ScenicZhaLightCard extends ScenicZhaCard implements RetryableCard {
   protected override _validate(config: Record<string, unknown>): void {
     const cfg = config as Partial<LightCardConfig> | null | undefined;
     if (!cfg?.zone_id && !cfg?.entity) {
-      throw new Error("Choose a Scenic-ZHA room or light entity");
+      throw new Error(t("app_card_choose_error", this._hass));
     }
   }
 
@@ -653,7 +672,7 @@ class ScenicZhaLightCard extends ScenicZhaCard implements RetryableCard {
     }, (setup) => {
       this.replaceChildren(mk("ha-card", {
         style: "padding: 16px;",
-        textContent: setup ? "Scenic-ZHA room not found." : "Scenic-ZHA isn't set up.",
+        textContent: t(setup ? "app_room_not_found" : "app_not_set_up", this._hass),
       }));
     });
   }
@@ -784,7 +803,10 @@ class ScenicZhaLightCardEditor extends LitElement {
   }
 
   private _computeLabel = (field: HaFormSchemaField): string => {
-    const labels: Record<string, string> = { zone_id: "Room", entity: "Light" };
+    const labels: Record<string, string> = {
+      zone_id: t("app_card_editor_room", this._hass),
+      entity: t("app_card_editor_light", this._hass),
+    };
     return labels[field.name] || field.name;
   };
 

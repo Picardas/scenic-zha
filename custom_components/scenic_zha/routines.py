@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence, Set as AbstractSet
+from contextlib import suppress
 from dataclasses import dataclass, replace
 import functools
 import logging
@@ -110,17 +111,38 @@ class _AutomationsCompatState:
 
 
 _compat_state = _AutomationsCompatState()
+_automations_compat_listeners: list[Callable[[], None]] = []
+
+
+def add_automations_compat_listener(cb: Callable[[], None]) -> Callable[[], None]:
+    """Subscribe `cb` to automation degradation transitions; return idempotent unsubscribe."""
+    _automations_compat_listeners.append(cb)
+    removed = False
+
+    def _unsub() -> None:
+        nonlocal removed
+        if removed:
+            return
+        removed = True
+        with suppress(ValueError):
+            _automations_compat_listeners.remove(cb)
+
+    return _unsub
 
 
 @functools.lru_cache(maxsize=8)
 def _warn_automations_changed(error: str) -> None:
     """Log once per error that Home Assistant's automations changed under Scenic-ZHA."""
+    was_degraded = _compat_state.degraded
     _compat_state.degraded = True
     _LOGGER.warning(
         "Can't read Home Assistant's automations (%s): routines show without their scenes "
         "and helpers until Scenic-ZHA is updated",
         error,
     )
+    if not was_degraded:
+        for listener in tuple(_automations_compat_listeners):
+            listener()
 
 
 def automations_compat_degraded() -> bool:
@@ -131,6 +153,7 @@ def automations_compat_degraded() -> bool:
 def reset_automations_compat() -> None:
     """Reset automation introspection degradation state and warning cache (for tests)."""
     _compat_state.degraded = False
+    _automations_compat_listeners.clear()
     _warn_automations_changed.cache_clear()
 
 

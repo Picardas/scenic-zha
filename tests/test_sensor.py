@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import ATTR_DEVICE_CLASS, STATE_UNKNOWN, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.scenic_zha.const import DOMAIN
+from custom_components.scenic_zha import dashboard, issues, routines, zha_compat
+from custom_components.scenic_zha.const import DOMAIN, ISSUE_ZHA_TRANSITION
 from custom_components.scenic_zha.models import (
     DEFAULT_ZONE_SCENES,
     CapturedScene,
@@ -16,11 +20,36 @@ from custom_components.scenic_zha.models import (
     SmartSceneSlot,
     TimeSlotKind,
 )
+from custom_components.scenic_zha.sensor import ScenicZhaHealthSensor
 
-from .common import GROUP, ZONE_TWO_ID, FakeTransport, palette, set_palettes, setup_two_zones
+from .common import (
+    GROUP,
+    ZONE_ID,
+    ZONE_TWO_ID,
+    FakeTransport,
+    lamp,
+    palette,
+    set_palettes,
+    setup_two_zones,
+)
 
 CATALOG_ENTITY = "sensor.scenic_zha_scenes"
 LIBRARY_ENTITY = "sensor.scenic_zha_library"
+HEALTH_ENTITY = "sensor.scenic_zha_health"
+
+
+@pytest.fixture(autouse=True)
+def _reset_compat() -> Generator[None]:
+    """Ensure compatibility flags start and end clean."""
+    zha_compat.reset_compat_state()
+    zha_compat.probe_zha_class_compat.cache_clear()
+    dashboard.reset_lovelace_compat()
+    routines.reset_automations_compat()
+    yield
+    zha_compat.reset_compat_state()
+    zha_compat.probe_zha_class_compat.cache_clear()
+    dashboard.reset_lovelace_compat()
+    routines.reset_automations_compat()
 
 
 def _assert_diagnostic_enum_sensor(
@@ -161,3 +190,89 @@ async def test_sensors_when_empty(hass: HomeAssistant, empty_entry: MockConfigEn
     assert lib_state.attributes["options"] == [
         label for _kind, _key, label in manager.available_scene_options()
     ]
+
+
+async def test_health_sensor_lifecycle(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Health sensor transitions healthy -> lamps_unresponsive -> compat_degraded -> healthy."""
+    manager = loaded.runtime_data
+    reg_entry = entity_registry.async_get(HEALTH_ENTITY)
+    assert reg_entry is not None
+    assert reg_entry.unique_id == f"{DOMAIN}_health"
+    assert reg_entry.entity_category is EntityCategory.DIAGNOSTIC
+    assert ScenicZhaHealthSensor._unrecorded_attributes == frozenset(
+        {"degraded_seams", "unresponsive_lamps"}
+    )
+
+    state = hass.states.get(HEALTH_ENTITY)
+    assert state is not None
+    assert state.state == "healthy"
+    assert state.attributes[ATTR_DEVICE_CLASS] == SensorDeviceClass.ENUM
+    assert state.attributes["options"] == ["healthy", "lamps_unresponsive", "compat_degraded"]
+    assert state.attributes["unresponsive_count"] == 0
+    assert state.attributes["unresponsive_lamps"] == []
+    assert state.attributes["degraded_seams"] == []
+
+    manager.record_dispatch_health((lamp(1).ieee, lamp(2).ieee))
+    await hass.async_block_till_done()
+    state = hass.states.get(HEALTH_ENTITY)
+    assert state is not None
+    assert state.state == "lamps_unresponsive"
+    assert state.attributes["unresponsive_count"] == 2
+    assert state.attributes["unresponsive_lamps"] == [lamp(1).entity_id, lamp(2).entity_id]
+
+    zha_compat._mark_transition_degraded()
+    await hass.async_block_till_done()
+    state = hass.states.get(HEALTH_ENTITY)
+    assert state is not None
+    assert state.state == "compat_degraded"
+    assert state.attributes["degraded_seams"] == [ISSUE_ZHA_TRANSITION]
+    assert state.attributes["unresponsive_count"] == 2
+
+    zha_compat.reset_compat_state()
+    issues.sync_compat_issues(hass, loaded.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(HEALTH_ENTITY)
+    assert state is not None
+    assert state.state == "lamps_unresponsive"
+    assert state.attributes["degraded_seams"] == []
+
+    manager.clear_lamps_unresponsive((lamp(1).ieee, lamp(2).ieee))
+    await hass.async_block_till_done()
+    state = hass.states.get(HEALTH_ENTITY)
+    assert state is not None
+    assert state.state == "healthy"
+    assert state.attributes["unresponsive_count"] == 0
+    assert state.attributes["unresponsive_lamps"] == []
+
+
+async def test_health_sensor_cache_stats_and_rewrite_zone(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+) -> None:
+    """Health sensor exposes cache capability counts and clears them on zone rewrite."""
+    manager = loaded.runtime_data
+    manager.cache.set_scene_mode(lamp(3).ieee, "standard")
+    manager.cache.set_scene_mode(lamp(4).ieee, "direct")
+    manager.cache.record_scene_limit(lamp(1).ieee, 5)
+    manager.notify_playback_updated()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(HEALTH_ENTITY)
+    assert state is not None
+    assert state.attributes["standard_add_lamps"] == 1
+    assert state.attributes["direct_fallback_lamps"] == 1
+    assert state.attributes["limited_table_lamps"] == 1
+
+    manager.async_rewrite_zone(ZONE_ID)
+    manager.notify_playback_updated()
+    await hass.async_block_till_done()
+
+    state = hass.states.get(HEALTH_ENTITY)
+    assert state is not None
+    assert state.attributes["standard_add_lamps"] == 0
+    assert state.attributes["direct_fallback_lamps"] == 0
+    assert state.attributes["limited_table_lamps"] == 0

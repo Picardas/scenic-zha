@@ -4,13 +4,14 @@ import asyncio
 from dataclasses import replace
 import json
 import struct
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
 from custom_components.scenic_zha.engine import (
     FIRST_SCENE_ID,
     LAST_SCENE_ID,
+    SCENE_TRANSITION,
     LampTarget,
     SceneCache,
     SceneEngine,
@@ -18,6 +19,7 @@ from custom_components.scenic_zha.engine import (
     corrected_mireds,
 )
 from custom_components.scenic_zha.models import (
+    SCENE_GROUP,
     Lamp,
     LampKind,
     PaletteColor,
@@ -27,18 +29,24 @@ from custom_components.scenic_zha.protocol import (
     CLUSTER_LEVEL,
     CLUSTER_SCENES,
     CMD_ADD_HUE_SCENE,
+    CMD_ADD_SCENE,
     CMD_ENHANCED_ADD_SCENE,
     CMD_MOVE_TO_LEVEL,
     CMD_RECALL_SCENE,
     CMD_REMOVE_SCENE,
     CMD_STORE_SCENE,
     STATUS_INSUFFICIENT_SPACE,
+    STATUS_INVALID_FIELD,
     STATUS_SUCCESS,
+    STATUS_UNSUP_CLUSTER_COMMAND,
+    STATUS_UNSUP_MANUF_CLUSTER_COMMAND,
+    STATUS_UNSUPPORTED_CLUSTER,
     GradientSceneContent,
     SceneContent,
     StaticSceneContent,
     add_empty_scene_payload,
     add_scene_payload,
+    add_standard_empty_scene_payload,
     add_static_scene_payload,
     dynamic_palette_payload,
     gradient_scene_payload,
@@ -1047,3 +1055,367 @@ async def test_cross_zone_eviction_skips_busy_zone_and_does_not_deadlock() -> No
     )
     assert failed == []
     assert cache.slot(OTHER_ZONE.zone_id, "custom:a") is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        STATUS_UNSUP_CLUSTER_COMMAND,
+        STATUS_UNSUP_MANUF_CLUSTER_COMMAND,
+        STATUS_INVALID_FIELD,
+    ],
+)
+async def test_non_signify_enhanced_add_downgrades_to_standard_and_persists(status: int) -> None:
+    transport, cache, engine = make_engine()
+    setter = Setter(transport)
+    transition_s = round(SCENE_TRANSITION / 10)
+    transport.answers[OTHER.ieee] = [status, STATUS_SUCCESS, STATUS_SUCCESS]
+
+    failed = await engine.async_recall(ZONE, 10, [(OTHER, WHITE)], setter)
+
+    assert failed == []
+    assert transport.requests == [
+        (OTHER.ieee, CMD_ENHANCED_ADD_SCENE, add_empty_scene_payload(GROUP, 10, SCENE_TRANSITION)),
+        (
+            OTHER.ieee,
+            CMD_ADD_SCENE,
+            add_standard_empty_scene_payload(GROUP, 10, transition_s),
+        ),
+        (OTHER.ieee, CMD_STORE_SCENE, store_scene_payload(GROUP, 10)),
+    ]
+    assert setter.calls == [(OTHER.ieee, WHITE, 0, 2)]
+    assert cache.scene_mode(OTHER.ieee) == "standard"
+    assert cache.stored(OTHER.ieee, GROUP, 10) == WHITE
+
+    # Persisted across reloads: subsequent recalls skip CMD_ENHANCED_ADD_SCENE.
+    transport.clear()
+    setter.calls.clear()
+    reloaded = SceneEngine(transport, SceneCache(json.loads(json.dumps(cache.as_dict())), Mock()))
+    assert await reloaded.async_recall(ZONE, 11, [(OTHER, WHITE)], setter) == []
+    assert transport.requests == [
+        (
+            OTHER.ieee,
+            CMD_ADD_SCENE,
+            add_standard_empty_scene_payload(GROUP, 11, transition_s),
+        ),
+        (OTHER.ieee, CMD_STORE_SCENE, store_scene_payload(GROUP, 11)),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected_cmds"),
+    [
+        (
+            [STATUS_UNSUP_CLUSTER_COMMAND, STATUS_UNSUP_CLUSTER_COMMAND],
+            [CMD_ENHANCED_ADD_SCENE, CMD_ADD_SCENE],
+        ),
+        (
+            [STATUS_UNSUPPORTED_CLUSTER],
+            [CMD_ENHANCED_ADD_SCENE],
+        ),
+        (
+            [STATUS_SUCCESS, STATUS_INVALID_FIELD],
+            [CMD_ENHANCED_ADD_SCENE, CMD_STORE_SCENE],
+        ),
+        (
+            [STATUS_SUCCESS, STATUS_UNSUP_CLUSTER_COMMAND],
+            [CMD_ENHANCED_ADD_SCENE, CMD_STORE_SCENE],
+        ),
+    ],
+    ids=[
+        "add_scene_unsupported",
+        "enhanced_unsupported_cluster",
+        "store_invalid_field",
+        "store_unsupported",
+    ],
+)
+async def test_non_signify_downgrades_to_direct_and_skips_scenes(
+    answers: list[int], expected_cmds: list[int]
+) -> None:
+    transport, cache, engine = make_engine()
+    setter = Setter(transport)
+    transport.answers[OTHER.ieee] = list(answers)
+
+    failed = await engine.async_recall(ZONE, 10, [(OTHER, WHITE)], setter, brightness=120)
+
+    assert failed == []
+    assert [cmd for _, cmd, _ in transport.requests] == expected_cmds
+    assert cache.scene_mode(OTHER.ieee) == "direct"
+    assert cache.stored(OTHER.ieee, GROUP, 10) is None
+    assert setter.calls[-1] == (
+        OTHER.ieee,
+        replace(WHITE, level=120),
+        SCENE_TRANSITION,
+        len(expected_cmds),
+    )
+
+    # Subsequent recalls skip SETTLE_TIME and Zigbee scene writes, going straight to set_lamp.
+    transport.clear()
+    setter.calls.clear()
+    with patch(
+        "custom_components.scenic_zha.engine.asyncio.sleep", new_callable=AsyncMock
+    ) as sleep:
+        failed = await engine.async_recall(
+            ZONE, 11, [(lamp(1), WHITE), (OTHER, WHITE)], setter, brightness=150
+        )
+    assert failed == []
+    sleep.assert_not_awaited()
+    assert [ieee for ieee, _, _ in transport.requests] == [lamp(1).ieee]
+    assert [ieee for ieee, _, _, _ in transport.commands] == []
+    assert setter.calls == [(OTHER.ieee, replace(WHITE, level=150), SCENE_TRANSITION, 1)]
+
+    # async_remove skips direct-mode lamps.
+    transport.clear()
+    await engine.async_remove(ZONE, [10, 11], [OTHER, lamp(1)])
+    assert [ieee for ieee, _, _ in transport.requests] == [lamp(1).ieee, lamp(1).ieee]
+
+
+async def test_non_signify_without_scenes_cluster_uses_direct_and_skips_remove() -> None:
+    no_scenes = replace(OTHER, scenes_cluster=False)
+    transport, cache, engine = make_engine()
+    setter = Setter(transport)
+
+    with patch(
+        "custom_components.scenic_zha.engine.asyncio.sleep", new_callable=AsyncMock
+    ) as sleep:
+        failed = await engine.async_recall(ZONE, 10, [(no_scenes, WHITE)], setter, brightness=100)
+
+    assert failed == []
+    sleep.assert_not_awaited()
+    assert transport.requests == []
+    assert transport.commands == []
+    assert transport.group_commands == []
+    assert setter.calls == [(no_scenes.ieee, replace(WHITE, level=100), SCENE_TRANSITION, 0)]
+    assert cache.scene_mode(no_scenes.ieee) is None
+
+    await engine.async_remove(ZONE, [10, 11], [no_scenes])
+    assert transport.requests == []
+
+
+@pytest.mark.parametrize(
+    ("initial_mode", "answers", "expected_mode"),
+    [
+        (None, [None], None),
+        (None, [STATUS_INSUFFICIENT_SPACE], None),
+        (None, [STATUS_UNSUP_CLUSTER_COMMAND, None], "standard"),
+        (None, [STATUS_UNSUP_CLUSTER_COMMAND, STATUS_INSUFFICIENT_SPACE], "standard"),
+        (None, [STATUS_SUCCESS, None], None),
+        (None, [STATUS_SUCCESS, STATUS_INSUFFICIENT_SPACE], None),
+        ("standard", [None], "standard"),
+        ("standard", [STATUS_INSUFFICIENT_SPACE], "standard"),
+        ("standard", [STATUS_SUCCESS, None], "standard"),
+        ("standard", [STATUS_SUCCESS, STATUS_INSUFFICIENT_SPACE], "standard"),
+    ],
+)
+async def test_transient_none_and_insufficient_space_never_set_direct_mode(
+    initial_mode: str | None,
+    answers: list[int | None],
+    expected_mode: str | None,
+) -> None:
+    transport, cache, engine = make_engine()
+    if initial_mode is not None:
+        cache.set_scene_mode(OTHER.ieee, initial_mode)
+    transport.answers[OTHER.ieee] = list(answers)
+
+    await engine.async_recall(ZONE, 10, [(OTHER, WHITE)], Setter(transport))
+
+    assert cache.scene_mode(OTHER.ieee) == expected_mode
+    assert cache.scene_mode(OTHER.ieee) != "direct"
+
+
+async def test_scene_limit_proactive_eviction_overwrite_and_clear() -> None:
+    transport, cache, engine = make_engine()
+    setter = Setter(transport)
+
+    # 0x89 with stored_count == 0 never records scene_limit == 0.
+    transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE]
+    assert await engine.async_start(
+        ZONE, palette("custom:a"), [(lamp(1), CONTENT_A)], speed=0.5, evict=False
+    ) == [lamp(1)]
+    assert cache.scene_limit(lamp(1).ieee) is None
+    cache.record_scene_limit(lamp(1).ieee, 0)
+    assert cache.scene_limit(lamp(1).ieee) is None
+
+    # Store 2 palettes (0x80, 0x81); failing a 3rd without eviction records limit == 2.
+    assert (
+        await engine.async_start(ZONE, palette("custom:a"), [(lamp(1), CONTENT_A)], speed=0.5) == []
+    )
+    assert (
+        await engine.async_start(ZONE, palette("custom:b"), [(lamp(1), CONTENT_A)], speed=0.5) == []
+    )
+    assert cache.stored_count(lamp(1).ieee) == 2
+
+    transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE]
+    assert await engine.async_start(
+        ZONE, palette("custom:c"), [(lamp(1), CONTENT_A)], speed=0.5, evict=False
+    ) == [lamp(1)]
+    assert cache.scene_limit(lamp(1).ieee) == 2
+
+    # In-place overwrite of an existing slot does NOT proactively evict when stored_count >= limit.
+    transport.clear()
+    assert (
+        await engine.async_start(ZONE, palette("custom:a"), [(lamp(1), CONTENT_B)], speed=0.5) == []
+    )
+    assert [cmd for _, cmd, _ in transport.requests] == [CMD_ENHANCED_ADD_SCENE]
+    assert cache.slot(ZONE.zone_id, "custom:b") == 0x81
+    assert cache.stored(lamp(1).ieee, SCENE_GROUP, 0x81) == CONTENT_A
+
+    # Standard/saved scenes never evict palette slots even when stored_count >= limit.
+    transport.clear()
+    transport.answers[lamp(1).ieee] = [STATUS_INSUFFICIENT_SPACE]
+    await engine.async_recall(ZONE, 18, [(lamp(1), WHITE)], setter)
+    assert [cmd for _, cmd, _ in transport.requests] == [CMD_ENHANCED_ADD_SCENE]
+    assert cache.slot(ZONE.zone_id, "custom:a") == 0x80
+    assert cache.slot(ZONE.zone_id, "custom:b") == 0x81
+
+    # Subsequent new-slot palette write proactively evicts LRU palette slot (custom:b) first.
+    transport.clear()
+    assert (
+        await engine.async_start(ZONE, palette("custom:d"), [(lamp(1), CONTENT_A)], speed=0.5) == []
+    )
+    assert [cmd for _, cmd, _ in transport.requests] == [
+        CMD_REMOVE_SCENE,
+        CMD_ENHANCED_ADD_SCENE,
+    ]
+    assert transport.requests[0][2] == remove_scene_payload(SCENE_GROUP, 0x81)
+    assert cache.slot(ZONE.zone_id, "custom:b") is None
+    assert cache.stored(lamp(1).ieee, SCENE_GROUP, 0x81) is None
+    assert cache.scene_limit(lamp(1).ieee) == 2
+
+    # clear_scene_limit_if_exceeded does not clear at == limit, clears once stored_count > limit.
+    cache.clear_scene_limit_if_exceeded(lamp(1).ieee)
+    assert cache.scene_limit(lamp(1).ieee) == 2
+
+    await engine.async_recall(ZONE, 18, [(lamp(1), WHITE)], setter)
+    assert cache.stored_count(lamp(1).ieee) == 3
+    assert cache.scene_limit(lamp(1).ieee) is None
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        STATUS_UNSUP_CLUSTER_COMMAND,
+        STATUS_UNSUP_MANUF_CLUSTER_COMMAND,
+        STATUS_UNSUPPORTED_CLUSTER,
+        STATUS_INVALID_FIELD,
+    ],
+)
+async def test_misreported_gradient_falls_back_to_xy_level_and_clears_flag(status: int) -> None:
+    transport, cache, engine = make_engine()
+    cache.set_gradient(lamp(1).ieee, gradient=True)
+    content = GradientSceneContent(level=175, points=((0.6, 0.3), (0.2, 0.7)))
+    expected_fallback = SceneContent.from_xy_level(content.points[0], content.level)
+    assert expected_fallback.level == 175
+    transport.answers[lamp(1).ieee] = [status, STATUS_SUCCESS]
+
+    failed = await engine.async_start(ZONE, palette("custom:a"), [(lamp(1), content)], speed=0.5)
+
+    assert failed == []
+    assert cache.gradient(lamp(1).ieee) is False
+    assert transport.signify_requests == [
+        (
+            lamp(1).ieee,
+            CMD_ADD_HUE_SCENE,
+            gradient_scene_payload(0, 0x80, content, SCENE_TRANSITION),
+        )
+    ]
+    assert transport.requests == [
+        (
+            lamp(1).ieee,
+            CMD_ENHANCED_ADD_SCENE,
+            add_scene_payload(0, 0x80, expected_fallback, SCENE_TRANSITION),
+        )
+    ]
+    assert cache.stored(lamp(1).ieee, SCENE_GROUP, 0x80) == expected_fallback
+
+    # Subsequent gradient writes bypass CMD_ADD_HUE_SCENE directly.
+    transport.clear()
+    next_content = GradientSceneContent(level=123, points=((0.3, 0.4), (0.2, 0.7)))
+    next_fallback = SceneContent.from_xy_level(next_content.points[0], next_content.level)
+    assert (
+        await engine.async_start(ZONE, palette("custom:b"), [(lamp(1), next_content)], speed=0.5)
+        == []
+    )
+    assert transport.signify_requests == []
+    assert transport.requests == [
+        (
+            lamp(1).ieee,
+            CMD_ENHANCED_ADD_SCENE,
+            add_scene_payload(0, 0x81, next_fallback, SCENE_TRANSITION),
+        )
+    ]
+
+
+def test_cache_capabilities_serialization_stats_and_forget() -> None:
+    save = Mock()
+    cache = SceneCache({}, save)
+
+    # Empty scene_mode and scene_limits are omitted from as_dict().
+    assert "scene_mode" not in cache.as_dict()
+    assert "scene_limits" not in cache.as_dict()
+    assert cache.stats() == {
+        "lamps": 0,
+        "stored_scenes": 0,
+        "gradient_lamps": 0,
+        "standard_add_lamps": 0,
+        "direct_fallback_lamps": 0,
+        "limited_table_lamps": 0,
+    }
+
+    cache.set_stored(lamp(1).ieee, GROUP, 10, WHITE)
+    cache.set_gradient(lamp(1).ieee, gradient=True)
+    cache.set_scene_mode(lamp(1).ieee, "standard")
+    cache.set_scene_mode(lamp(2).ieee, "direct")
+    cache.set_scene_mode(lamp(3).ieee, "standard")
+    cache.record_scene_limit(lamp(2).ieee, 4)
+    cache.record_scene_limit(lamp(3).ieee, 8)
+    # record_scene_limit keeps the lower positive limit and ignores non-positive values.
+    cache.record_scene_limit(lamp(2).ieee, 6)
+    cache.record_scene_limit(lamp(2).ieee, 0)
+    assert cache.scene_limit(lamp(2).ieee) == 4
+
+    data = cache.as_dict()
+    assert data["scene_mode"] == {
+        lamp(1).ieee: "standard",
+        lamp(2).ieee: "direct",
+        lamp(3).ieee: "standard",
+    }
+    assert data["scene_limits"] == {lamp(2).ieee: 4, lamp(3).ieee: 8}
+    assert cache.stats() == {
+        "lamps": 1,
+        "stored_scenes": 1,
+        "gradient_lamps": 1,
+        "standard_add_lamps": 2,
+        "direct_fallback_lamps": 1,
+        "limited_table_lamps": 2,
+    }
+
+    restored = SceneCache(json.loads(json.dumps(data)), Mock())
+    assert restored.stats() == cache.stats()
+    assert restored.scene_mode(lamp(2).ieee) == "direct"
+    assert restored.scene_limit(lamp(3).ieee) == 8
+
+    # forget_capabilities clears scene_mode and scene_limits, keeping stored scenes and gradient.
+    cache.forget_capabilities([lamp(1).ieee, lamp(2).ieee])
+    assert cache.scene_mode(lamp(1).ieee) is None
+    assert cache.scene_mode(lamp(2).ieee) is None
+    assert cache.scene_limit(lamp(2).ieee) is None
+    assert cache.stored(lamp(1).ieee, GROUP, 10) == WHITE
+    assert cache.gradient(lamp(1).ieee) is True
+    assert cache.scene_mode(lamp(3).ieee) == "standard"
+    assert cache.scene_limit(lamp(3).ieee) == 8
+
+    # forget_lamp clears scene_mode and scene_limits as well as scenes/gradient.
+    cache.forget_lamp(lamp(3).ieee)
+    assert cache.scene_mode(lamp(3).ieee) is None
+    assert cache.scene_limit(lamp(3).ieee) is None
+    assert "scene_mode" not in cache.as_dict()
+    assert "scene_limits" not in cache.as_dict()
+    assert cache.stats() == {
+        "lamps": 1,
+        "stored_scenes": 1,
+        "gradient_lamps": 1,
+        "standard_add_lamps": 0,
+        "direct_fallback_lamps": 0,
+        "limited_table_lamps": 0,
+    }

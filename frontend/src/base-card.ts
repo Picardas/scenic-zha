@@ -38,7 +38,11 @@ export abstract class ScenicZhaCard extends LitElement {
     this._onHass(hass, prev);
     if (!this._config || !hass) return;
     const ids = (this._watchIds = this._watchIds ?? this._watching());
-    if (statesChanged(this, hass, ids)) {
+    if (
+      statesChanged(this, hass, ids) ||
+      hass.language !== prev?.language ||
+      hass.locale?.language !== prev?.locale?.language
+    ) {
       this.requestUpdate("hass", prev);
     }
   }

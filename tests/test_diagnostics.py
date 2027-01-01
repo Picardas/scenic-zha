@@ -150,6 +150,27 @@ async def test_diagnostics_schema_and_redaction(
     }
 
 
+async def test_diagnostics_cache_capability_counts_and_redaction(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    """Diagnostics exports learned capability counts without leaking IEEEs or entity IDs."""
+    manager = loaded.runtime_data
+    manager.cache.set_scene_mode(lamp(3).ieee, "standard")
+    manager.cache.set_scene_mode(lamp(4).ieee, "direct")
+    manager.cache.record_scene_limit(lamp(1).ieee, 8)
+
+    with patch(f"{INTEGRATION}.diagnostics.async_zha_ready", return_value=True):
+        result = await diagnostics.async_get_config_entry_diagnostics(hass, loaded)
+
+    serialized = json.dumps(result)
+    for n in (1, 2, 3, 4):
+        assert lamp(n).ieee not in serialized
+        assert lamp(n).entity_id not in serialized
+    assert result["cache"]["standard_add_lamps"] == 1
+    assert result["cache"]["direct_fallback_lamps"] == 1
+    assert result["cache"]["limited_table_lamps"] == 1
+
+
 async def test_diagnostics_reports_degraded_compat_flags(
     hass: HomeAssistant, loaded: MockConfigEntry
 ) -> None:

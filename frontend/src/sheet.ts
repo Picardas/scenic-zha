@@ -1,5 +1,6 @@
 import { LitElement, css, html, type CSSResult, type TemplateResult } from "lit";
 import { haIcon, mk } from "./constants.ts";
+import { t, type LangSource } from "./i18n.ts";
 import { gallerySectionRows } from "./library.ts";
 import { openSheets } from "./state.ts";
 import { errorText, toast } from "./store.ts";
@@ -27,6 +28,7 @@ export interface ChipButtonOptions {
 
 export interface GallerySectionOptions {
   carousel?: boolean;
+  lang?: LangSource;
 }
 
 export interface GallerySectionResult {
@@ -52,6 +54,14 @@ interface BodyTouchDragState {
   lt: number;
   vy: number;
   state: "pending" | "dragging" | "ignored";
+}
+
+export function deepActiveElement(root: Document | ShadowRoot = document): HTMLElement | null {
+  let cur: Element | null = root?.activeElement ?? null;
+  while (cur && (cur as HTMLElement).shadowRoot?.activeElement) {
+    cur = (cur as HTMLElement).shadowRoot!.activeElement;
+  }
+  return (cur as HTMLElement | null) ?? null;
 }
 
 export function closeAllSheets(): void {
@@ -198,6 +208,7 @@ export class ScenicZhaSheet extends LitElement implements SheetLike {
   _title: HTMLElement | null;
   _body: HTMLElement | null;
   _foot: HTMLElement | null;
+  _opener: HTMLElement | null;
   _beforeClose: ((reason: SheetDismissReason) => boolean | void | Promise<boolean | void>) | null;
   _closingGuard: boolean;
   _dismissedByUser: boolean;
@@ -217,6 +228,7 @@ export class ScenicZhaSheet extends LitElement implements SheetLike {
     this._title = null;
     this._body = null;
     this._foot = null;
+    this._opener = null;
     this._beforeClose = null;
     this._closingGuard = false;
     this._dismissedByUser = false;
@@ -235,7 +247,7 @@ export class ScenicZhaSheet extends LitElement implements SheetLike {
   }
 
   protected override render(): TemplateResult {
-    return html`<dialog aria-labelledby="title"><div class="grab" aria-hidden="true"><span class="grab-pill"></span></div><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
+    return html`<dialog aria-modal="true" aria-labelledby="title" tabindex="-1"><div class="grab" aria-hidden="true"><span class="grab-pill"></span></div><h2 id="title"></h2><div class="body"></div><div class="foot"></div></dialog>`;
   }
 
   protected override firstUpdated(): void {
@@ -268,6 +280,7 @@ export class ScenicZhaSheet extends LitElement implements SheetLike {
     dialog.addEventListener("close", () => {
       this._cleanupDrag();
       openSheets.delete(this);
+      this._restoreFocus();
       this.dispatchEvent(new CustomEvent("close"));
       this.remove();
     });
@@ -430,6 +443,7 @@ export class ScenicZhaSheet extends LitElement implements SheetLike {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     openSheets.delete(this);
+    this._opener = null;
     this._cleanupDrag();
   }
 
@@ -575,6 +589,24 @@ export class ScenicZhaSheet extends LitElement implements SheetLike {
     this._dialog?.classList.toggle("wide", Boolean(on));
   }
 
+  private _findFirstFocusable(dialog: HTMLDialogElement): HTMLElement | null {
+    const candidates = dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    for (const el of candidates) {
+      if (!el.closest("[hidden]")) return el;
+    }
+    return null;
+  }
+
+  _restoreFocus(): void {
+    const opener = this._opener;
+    this._opener = null;
+    if (opener?.isConnected && typeof opener.focus === "function") {
+      opener.focus();
+    }
+  }
+
   open({
     title = "",
     label = "",
@@ -587,6 +619,7 @@ export class ScenicZhaSheet extends LitElement implements SheetLike {
     if (!this.hasUpdated) this.performUpdate();
     const dialog = this._dialog;
     if (!dialog) return;
+    this._opener = deepActiveElement();
     this._beforeClose = beforeClose;
     this._dragDismiss = Boolean(dragDismiss);
     dialog.classList.toggle("draggable", this._dragDismiss);
@@ -603,13 +636,26 @@ export class ScenicZhaSheet extends LitElement implements SheetLike {
     if (footer) this._foot?.append(footer);
     openSheets.add(this);
     dialog.showModal();
+    const active = deepActiveElement();
+    if (!active || !dialog.contains(active)) {
+      const firstFocusable = this._findFirstFocusable(dialog);
+      if (firstFocusable) {
+        firstFocusable.focus();
+      } else {
+        if (!dialog.hasAttribute("tabindex")) dialog.setAttribute("tabindex", "-1");
+        dialog.focus();
+      }
+    }
   }
 
   close(): void {
     openSheets.delete(this);
-    if (this._dialog?.open) this._dialog.close();
-    else {
+    if (this._dialog?.open) {
+      this._dialog.close();
+      this._restoreFocus();
+    } else {
       this._cleanupDrag();
+      this._restoreFocus();
       this.remove();
     }
   }
@@ -674,7 +720,7 @@ export function chipButton(
 export function gallerySection(
   title: string,
   cards: ReadonlyArray<Node>,
-  { carousel = false }: GallerySectionOptions = {},
+  { carousel = false, lang = "en" }: GallerySectionOptions = {},
 ): GallerySectionResult {
   const head = mk("div", { className: "sec-head" }, mk("h3", { textContent: title }));
   const wrap = mk("section", { className: "sec" }, head);
@@ -685,7 +731,7 @@ export function gallerySection(
     strip.style.setProperty("--grows", String(gallerySectionRows(cards.length)));
     const scroller = mk("div", { className: "gstrip-scroll" }, strip);
     freeScroll(scroller);
-    attachScrollButtons(scroller, slot, title);
+    attachScrollButtons(scroller, slot, title, lang);
     wrap.append(scroller);
     return { wrap, strip: scroller };
   }
@@ -694,7 +740,11 @@ export function gallerySection(
 }
 
 // Just the question, the action (in the destructive colour) and Cancel.
-export function confirmAction(question: string, actionLabel: string): Promise<boolean> {
+export function confirmAction(
+  question: string,
+  actionLabel: string,
+  opts?: { lang?: LangSource },
+): Promise<boolean> {
   return new Promise((resolve) => {
     const q = mk("p", {
       textContent: question,
@@ -702,7 +752,7 @@ export function confirmAction(question: string, actionLabel: string): Promise<bo
     });
     let sheet: ScenicZhaSheet | null = null;
     const choices: Array<[string, boolean]> = [
-      ["Cancel", false],
+      [t("common_cancel", opts?.lang), false],
       [actionLabel, true],
     ];
     const footer = sheetFooter(
@@ -717,7 +767,7 @@ export function confirmAction(question: string, actionLabel: string): Promise<bo
         ),
       ),
     );
-    sheet = openSheet({ title: "", body: q, footer, dragDismiss: false });
+    sheet = openSheet({ title: "", label: question, body: q, footer, dragDismiss: false });
     sheet.addEventListener("close", () => resolve(false));
   });
 }

@@ -47,9 +47,11 @@ const mods = await Promise.all([
   import("../../frontend/src/store.ts"),
   import("../../frontend/src/ha-integration.ts"),
   import("../../frontend/src/ui.ts"),
+  import("../../frontend/src/i18n.ts"),
   import("../../frontend/src/state.ts"),
 ]);
 const T = Object.assign({}, ...mods);
+const { resolveLanguage, STRINGS, t } = T;
 
 // ---- Runner & helpers --------------------------------------------------------
 
@@ -1445,6 +1447,162 @@ test("sortable destroy and freeScroll detach clean up without throwing", () => {
     globalThis.window = prevWin;
     globalThis.cancelAnimationFrame = prevRaf;
   }
+});
+
+// ---- i18n & localized UI helpers ---------------------------------------------
+
+test("resolveLanguage resolves Dutch variants to nl and falls back to en", () => {
+  for (const src of ["nl", "nl-NL", "NL_be", { language: "nl-BE" }, { locale: { language: "nl" } }]) {
+    equal(resolveLanguage(src), "nl", `nl: ${JSON.stringify(src)}`);
+  }
+  for (const src of ["en", "en-GB", "fr", "", null, undefined]) {
+    equal(resolveLanguage(src), "en", `en: ${JSON.stringify(src)}`);
+  }
+});
+
+test("t() supports English fallback, placeholder interpolation, and en/nl key parity", () => {
+  equal(t("common_save", "fr"), "Save", "unknown language falls back to en");
+  equal(t("common_save", null), "Save", "null falls back to en");
+  equal(t("common_save", "nl"), "Opslaan", "nl translation");
+  equal(t("state_n_of_total_on", "en", { n: 2, total: 5 }), "2 of 5 on", "en {n}/{total}");
+  equal(t("state_n_of_total_on", "nl", { n: 2, total: 5 }), "2 van 5 aan", "nl {n}/{total}");
+  equal(t("scene_remove_from_room_confirm", "en", { name: "Relax", room: "Lounge" }), "Remove Relax from Lounge?", "en {room}");
+  equal(t("scene_remove_from_room_confirm", "nl", { name: "Relax", room: "Woonkamer" }), "Relax verwijderen uit Woonkamer?", "nl {room}");
+
+  const enKeys = Object.keys(STRINGS.en).sort();
+  const nlKeys = Object.keys(STRINGS.nl).sort();
+  equal(nlKeys, enKeys, "STRINGS.en and STRINGS.nl key parity");
+  for (const key of enKeys) {
+    check(typeof STRINGS.en[key] === "string" && STRINGS.en[key].length > 0, `non-empty en.${key}`);
+    check(typeof STRINGS.nl[key] === "string" && STRINGS.nl[key].length > 0, `non-empty nl.${key}`);
+  }
+});
+
+test("localized helpers format roomTileSubtitle, routines, and errorText in en and nl", () => {
+  for (const [lang, cases] of [
+    ["en", [
+      [{ unavailable: true, unresponsive: true }, {}, "Not responding"],
+      [{ unavailable: true }, {}, "Unavailable"],
+      [{ shownOn: false, useGroupCounts: true }, { house: true }, "All lights off"],
+      [{ shownOn: false, useGroupCounts: true }, {}, "Off"],
+      [{ shownOn: true, useGroupCounts: true, onCount: 2, availCount: 4, pct: 65, offlineCount: 1 }, { house: true }, "2 of 4 on \u00b7 65% \u00b7 1 offline"],
+      [{ shownOn: true, scene: null, pct: 0 }, {}, "On"],
+    ]],
+    ["nl", [
+      [{ unavailable: true, unresponsive: true }, {}, "Reageert niet"],
+      [{ unavailable: true }, {}, "Niet beschikbaar"],
+      [{ shownOn: false, useGroupCounts: true }, { house: true }, "Alle lampen uit"],
+      [{ shownOn: false, useGroupCounts: true }, {}, "Uit"],
+      [{ shownOn: true, useGroupCounts: true, onCount: 2, availCount: 4, pct: 65, offlineCount: 1 }, { house: true }, "2 van 4 aan \u00b7 65% \u00b7 1 offline"],
+      [{ shownOn: true, scene: null, pct: 0 }, {}, "Aan"],
+    ]],
+  ]) {
+    for (const [state, opts, want] of cases) {
+      equal(T.roomTileSubtitle(state, { ...opts, lang }), want, `roomTileSubtitle(${lang}): ${want}`);
+    }
+  }
+
+  for (const [lang, ev, off, want] of [
+    ["en", "sunset", 0, "Sunset"],
+    ["nl", "sunset", 0, "Zonsondergang"],
+    ["en", "sunrise", 900, "Sunrise +15m"],
+    ["nl", "sunrise", 900, "Zonsopgang +15m"],
+    ["en", "sunset", -5400, "Sunset \u22121h 30m"],
+    ["nl", "sunset", -5400, "Zonsondergang \u22121u 30m"],
+  ]) {
+    equal(T.formatSolarOffset(ev, off, lang), want, `formatSolarOffset(${lang}): ${want}`);
+  }
+
+  for (const [lang, days, want] of [
+    ["en", [], "No days"],
+    ["nl", [], "Geen dagen"],
+    ["en", ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "Every day"],
+    ["nl", ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "Elke dag"],
+    ["en", ["mon", "tue", "wed", "thu", "fri"], "Weekdays"],
+    ["nl", ["mon", "tue", "wed", "thu", "fri"], "Werkdagen"],
+    ["en", ["sat", "sun"], "Weekends"],
+    ["nl", ["sat", "sun"], "Weekenden"],
+    ["en", ["sun", "mon", "tue", "wed", "thu"], "Sun\u2013Thu"],
+    ["nl", ["sun", "mon", "tue", "wed", "thu"], "Zo\u2013Do"],
+  ]) {
+    equal(T.formatWeekdays(days, lang), want, `formatWeekdays(${lang}): ${want}`);
+  }
+
+  const justNowIso = new Date(Date.now() - 10_000).toISOString();
+  const fiveMinIso = new Date(Date.now() - 5 * 60_000).toISOString();
+  const mar15Iso = new Date(2025, 2, 15, 12, 0, 0).toISOString();
+  for (const [lang, raw, want] of [
+    ["en", null, "Never"],
+    ["nl", null, "Nooit"],
+    ["en", justNowIso, "Just now"],
+    ["nl", justNowIso, "Zojuist"],
+    ["en", fiveMinIso, "5m ago"],
+    ["nl", fiveMinIso, "5m geleden"],
+    ["en", mar15Iso, "Mar 15"],
+    ["nl", mar15Iso, "mrt 15"],
+  ]) {
+    equal(T.formatLastTriggered(raw, lang), want, `formatLastTriggered(${lang}): ${want}`);
+  }
+
+  const hassFor = (lang) => ({ locale: { language: lang, time_format: "24" }, states: {} });
+  for (const [lang, summary, want] of [
+    ["en", { kind: "wake_up", time: { value: "07:00" }, weekdays: ["mon", "tue", "wed", "thu", "fri"] }, "07:00 \u00b7 Weekdays"],
+    ["nl", { kind: "wake_up", time: { value: "07:00" }, weekdays: ["mon", "tue", "wed", "thu", "fri"] }, "07:00 \u00b7 Werkdagen"],
+    ["en", { kind: "evening_lights", offset_sec: { value: -3600 } }, "Sunset \u22121h \u00b7 Every day"],
+    ["nl", { kind: "evening_lights", offset_sec: { value: -3600 } }, "Zonsondergang \u22121u \u00b7 Elke dag"],
+    ["en", { kind: "coming_home", offset_sec: { value: 0 } }, "After sunset"],
+    ["nl", { kind: "coming_home", offset_sec: { value: 0 } }, "Na zonsondergang"],
+    ["en", { kind: "leaving_home", target_label: "Whole House" }, "Turn off Whole House"],
+    ["nl", { kind: "leaving_home", target_label: "Whole House" }, "Whole House uitschakelen"],
+    ["en", { kind: "leaving_home" }, "Turn off lights"],
+    ["nl", { kind: "leaving_home" }, "Lampen uitschakelen"],
+    ["en", { kind: "nightlight", auto_off: { value: true }, auto_off_minutes: { value: 30 } }, "Nightlight \u00b7 30 min"],
+    ["nl", { kind: "nightlight", auto_off: { value: true }, auto_off_minutes: { value: 30 } }, "Nachtlamp \u00b7 30 min"],
+    ["en", { kind: "schedule", triggers: [{ kind: "sun", event: "sunrise", offset_sec: 0 }], workday: "off" }, "Sunrise \u00b7 Days off"],
+    ["nl", { kind: "schedule", triggers: [{ kind: "sun", event: "sunrise", offset_sec: 0 }], workday: "off" }, "Zonsopgang \u00b7 Vrije dagen"],
+  ]) {
+    equal(T.formatRoutineSummary({ summary }, { hass: hassFor(lang), lang }), want, `formatRoutineSummary(${lang}): ${want}`);
+  }
+
+  for (const [lang, err, want] of [
+    ["en", { code: "name_taken" }, "A scene with that name already exists"],
+    ["nl", { code: "name_taken" }, "Er bestaat al een sc\u00e8ne met die naam"],
+    ["en", { code: "too_many" }, "Scene limit reached. Delete one first."],
+    ["nl", { code: "too_many" }, "Sc\u00e8nelimiet bereikt. Verwijder er eerst een."],
+    ["en", { code: "unauthorized" }, "You can't edit these scenes"],
+    ["nl", { code: "unauthorized" }, "Je kunt deze sc\u00e8nes niet bewerken"],
+    ["en", { code: "not_loaded" }, "Scenic-ZHA isn't loaded right now"],
+    ["nl", { code: "not_loaded" }, "Scenic-ZHA is momenteel niet geladen"],
+    ["nl", { code: "name_taken", message: "Custom error" }, "Custom error"],
+    ["nl", { code: "unknown_code" }, "unknown_code"],
+  ]) {
+    equal(T.errorText(err, lang), want, `errorText(${lang}): ${want}`);
+  }
+});
+
+test("syncEditPenButton uses doneLabel for textContent, title, and aria-label when editing", () => {
+  const attrs = {};
+  const classes = new Set();
+  const btn = {
+    textContent: "",
+    title: "",
+    children: [],
+    classList: { toggle: (cls, force) => (force ? classes.add(cls) : classes.delete(cls)) },
+    setAttribute: (k, v) => { attrs[k] = v; },
+    replaceChildren: (...kids) => { btn.children = kids; },
+  };
+  T.syncEditPenButton(btn, true, { editLabel: "Manage room", doneLabel: "Done managing room" });
+  equal(
+    [btn.textContent, btn.title, attrs["aria-label"], classes.has("done")],
+    ["Done managing room", "Done managing room", "Done managing room", true],
+    "uses custom doneLabel instead of hardcoded Done",
+  );
+
+  T.syncEditPenButton(btn, true, { lang: "nl" });
+  equal([btn.textContent, btn.title, attrs["aria-label"]], ["Klaar", "Klaar", "Klaar"], "defaults to localized Done");
+
+  T.syncEditPenButton(btn, false, { editLabel: "Kamer beheren", doneLabel: "Kamer beheren gereed" });
+  equal([btn.title, attrs["aria-label"], classes.has("done"), btn.children.length], ["Kamer beheren", "Kamer beheren", false, 1], "restores edit icon and editLabel");
 });
 
 // ---- Run ---------------------------------------------------------------------

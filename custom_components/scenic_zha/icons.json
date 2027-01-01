@@ -14,6 +14,14 @@
       },
       "library": {
         "default": "mdi:palette-swatch-outline"
+      },
+      "health": {
+        "default": "mdi:heart-pulse",
+        "state": {
+          "healthy": "mdi:heart-pulse",
+          "lamps_unresponsive": "mdi:lightbulb-alert-outline",
+          "compat_degraded": "mdi:alert-outline"
+        }
       }
     },
     "switch": {

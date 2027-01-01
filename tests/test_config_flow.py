@@ -147,9 +147,17 @@ async def test_reset_room_aborts_without_zones_or_when_unloaded(
     assert result["reason"] == "not_loaded"
 
 
+def _translation_key_tree(node: object) -> object:
+    if isinstance(node, dict):
+        return {key: _translation_key_tree(value) for key, value in node.items()}
+    return None
+
+
 def test_translation_hygiene() -> None:
+    trees: dict[str, object] = {}
     for language in ("en", "nl"):
         data = json.loads((PALETTES_FILE.parent / "translations" / f"{language}.json").read_text())
+        trees[language] = _translation_key_tree(data)
         steps = [*data["config"]["step"].items(), *data["options"]["step"].items()]
         # the frontend shows a menu title without the step's description placeholders
         assert not [
@@ -166,6 +174,7 @@ def test_translation_hygiene() -> None:
             elif isinstance(item, str) and re.search(r"<[^>]+>", item):
                 html_strings.append(item)
         assert not html_strings
+    assert trees["en"] == trees["nl"]
 
 
 async def test_default_scenes_config_flow_and_reset(

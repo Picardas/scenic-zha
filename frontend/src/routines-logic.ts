@@ -1,4 +1,5 @@
 import { PENDING_MS, haIcon, mk } from "./constants.ts";
+import { t, type LangSource, type TranslationKey } from "./i18n.ts";
 import { isStateUnavailable } from "./offline.ts";
 import { shared } from "./state.ts";
 import { catchToast, notifySharedCards } from "./store.ts";
@@ -46,15 +47,29 @@ const BLUEPRINT_ICONS: Record<string, string> = {
 };
 
 const WEEKDAY_ORDER = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
-const WEEKDAY_LABELS: Record<string, string> = {
-  mon: "Mon",
-  tue: "Tue",
-  wed: "Wed",
-  thu: "Thu",
-  fri: "Fri",
-  sat: "Sat",
-  sun: "Sun",
+const WEEKDAY_KEYS: Record<string, TranslationKey> = {
+  mon: "routine_day_mon",
+  tue: "routine_day_tue",
+  wed: "routine_day_wed",
+  thu: "routine_day_thu",
+  fri: "routine_day_fri",
+  sat: "routine_day_sat",
+  sun: "routine_day_sun",
 };
+const MONTH_KEYS: readonly TranslationKey[] = [
+  "routine_month_jan",
+  "routine_month_feb",
+  "routine_month_mar",
+  "routine_month_apr",
+  "routine_month_may",
+  "routine_month_jun",
+  "routine_month_jul",
+  "routine_month_aug",
+  "routine_month_sep",
+  "routine_month_oct",
+  "routine_month_nov",
+  "routine_month_dec",
+];
 const _clockFmtCache = new Map<string, Intl.DateTimeFormat>();
 
 export function automationIcon(
@@ -127,25 +142,34 @@ export function formatClockTime(
   }
 }
 
-export function formatSolarOffset(event: string, offsetSec: number | null | undefined): string {
-  const base = event === "sunrise" ? "Sunrise" : "Sunset";
+export function formatSolarOffset(
+  event: string,
+  offsetSec: number | null | undefined,
+  lang: LangSource = "en",
+): string {
+  const base = event === "sunrise" ? t("routine_sunrise", lang) : t("routine_sunset", lang);
   const totalMin = Math.round((Number(offsetSec) || 0) / 60);
   if (!totalMin) return base;
   const sign = totalMin < 0 ? "\u2212" : "+";
   const abs = Math.abs(totalMin);
   const h = Math.floor(abs / 60);
   const m = abs % 60;
-  const dur = h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`;
+  const dur = h && m
+    ? t("routine_dur_hm", lang, { h, m })
+    : h
+      ? t("routine_dur_h", lang, { h })
+      : t("routine_dur_m", lang, { m });
   return `${base} ${sign}${dur}`;
 }
 
-export function formatWeekdays(days: readonly string[] | null | undefined): string {
-  const set = new Set((Array.isArray(days) ? days : []).filter((d) => Boolean(WEEKDAY_LABELS[d])));
+export function formatWeekdays(days: readonly string[] | null | undefined, lang: LangSource = "en"): string {
+  const labelFor = (d: string): string => t(WEEKDAY_KEYS[d], lang);
+  const set = new Set((Array.isArray(days) ? days : []).filter((d) => Boolean(WEEKDAY_KEYS[d])));
   const idxs = WEEKDAY_ORDER.map((d, i) => (set.has(d) ? i : -1)).filter((i) => i >= 0);
-  if (!idxs.length) return "No days";
-  if (idxs.length === 7) return "Every day";
-  if (idxs.length === 5 && idxs.every((i, n) => i === n)) return "Weekdays";
-  if (idxs.length === 2 && idxs[0] === 5 && idxs[1] === 6) return "Weekends";
+  if (!idxs.length) return t("routine_no_days", lang);
+  if (idxs.length === 7) return t("routine_every_day", lang);
+  if (idxs.length === 5 && idxs.every((i, n) => i === n)) return t("routine_weekdays", lang);
+  if (idxs.length === 2 && idxs[0] === 5 && idxs[1] === 6) return t("routine_weekends", lang);
   if (idxs.length >= 3) {
     const missing: number[] = [];
     for (let i = 0; i < 7; i++) if (!set.has(WEEKDAY_ORDER[i])) missing.push(i);
@@ -162,7 +186,7 @@ export function formatWeekdays(days: readonly string[] | null | undefined): stri
       const lastGap = missing.length === 1 ? missing[0] : missing[gapStart];
       const start = (lastGap + 1) % 7;
       const end = (start + idxs.length - 1) % 7;
-      return `${WEEKDAY_LABELS[WEEKDAY_ORDER[start]]}–${WEEKDAY_LABELS[WEEKDAY_ORDER[end]]}`;
+      return `${labelFor(WEEKDAY_ORDER[start])}–${labelFor(WEEKDAY_ORDER[end])}`;
     }
   }
   const parts: string[] = [];
@@ -170,9 +194,9 @@ export function formatWeekdays(days: readonly string[] | null | undefined): stri
     let j = i;
     while (j + 1 < idxs.length && idxs[j + 1] === idxs[j] + 1) j++;
     if (j - i >= 2) {
-      parts.push(`${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[i]]]}–${WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[j]]]}`);
+      parts.push(`${labelFor(WEEKDAY_ORDER[idxs[i]])}–${labelFor(WEEKDAY_ORDER[idxs[j]])}`);
     } else {
-      for (let k = i; k <= j; k++) parts.push(WEEKDAY_LABELS[WEEKDAY_ORDER[idxs[k]]]);
+      for (let k = i; k <= j; k++) parts.push(labelFor(WEEKDAY_ORDER[idxs[k]]));
     }
     i = j + 1;
   }
@@ -216,17 +240,16 @@ export function todayYYYYMMDD(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export function formatLastTriggered(raw: string | null | undefined): string {
+export function formatLastTriggered(raw: string | null | undefined, lang: LangSource = "en"): string {
   const dt = new Date(raw || NaN);
-  if (Number.isNaN(dt.getTime())) return "Never";
+  if (Number.isNaN(dt.getTime())) return t("routine_never", lang);
   const diffMs = Date.now() - dt.getTime();
-  if (diffMs >= 0 && diffMs < 60000) return "Just now";
-  if (diffMs >= 0 && diffMs < 3600000) return `${Math.floor(diffMs / 60000)}m ago`;
+  if (diffMs >= 0 && diffMs < 60000) return t("routine_just_now", lang);
+  if (diffMs >= 0 && diffMs < 3600000) return t("routine_mins_ago", lang, { n: Math.floor(diffMs / 60000) });
   const hh = String(dt.getHours()).padStart(2, "0");
   const mm = String(dt.getMinutes()).padStart(2, "0");
   if (diffMs >= 0 && diffMs < 86400000) return `${hh}:${mm}`;
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  return `${months[dt.getMonth()]} ${dt.getDate()}`;
+  return `${t(MONTH_KEYS[dt.getMonth()], lang)} ${dt.getDate()}`;
 }
 
 export function parseNumState(st: HassEntity | null | undefined): number | null {
@@ -279,41 +302,52 @@ export function formatRoutineSummary(
   {
     hass = null,
     zoneId = null,
-  }: { hass?: Pick<HomeAssistant, "states" | "locale"> | null; zoneId?: string | number | null } = {},
+    lang,
+  }: {
+    hass?: Pick<HomeAssistant, "states" | "locale" | "language"> | null;
+    zoneId?: string | number | null;
+    lang?: LangSource;
+  } = {},
 ): string {
   const s = item?.summary;
   if (!s || typeof s !== "object") return "";
+  const resolvedLang: LangSource = lang !== undefined ? lang : hass;
   const states = hass?.states ?? {};
   const zid = zoneId == null ? null : String(zoneId);
   if (s.kind === "wake_up") {
-    const t = formatClockTime(resolveSummaryTime(s.time, states), hass);
-    return t ? `${t} · ${formatWeekdays(s.weekdays)}` : formatWeekdays(s.weekdays);
+    const clock = formatClockTime(resolveSummaryTime(s.time, states), hass);
+    const days = formatWeekdays(s.weekdays, resolvedLang);
+    return clock ? `${clock} · ${days}` : days;
   }
   if (s.kind === "bedtime") {
-    const t = formatClockTime(resolveSummaryTime(s.time, states), hass);
-    return [t, formatWeekdays(s.weekdays)].filter(Boolean).join(" · ");
+    const clock = formatClockTime(resolveSummaryTime(s.time, states), hass);
+    return [clock, formatWeekdays(s.weekdays, resolvedLang)].filter(Boolean).join(" · ");
   }
   if (s.kind === "nightlight") {
     const sceneLabel = s.scene?.label
       ? (zid != null && s.scene.by_zone?.[zid]) || s.scene.label
-      : "Nightlight";
+      : t("routine_nightlight", resolvedLang);
     const autoOff = resolveSummaryBool(s.auto_off, states);
     if (!autoOff) return sceneLabel;
     const liveMins = s.auto_off_minutes?.helper ? parseNumState(states[s.auto_off_minutes.helper]) : null;
     const mins = Math.max(0, Math.round(liveMins != null ? liveMins : Number(s.auto_off_minutes?.value) || 0));
-    return mins > 0 ? `${sceneLabel} · ${mins} min` : sceneLabel;
+    return mins > 0 ? t("routine_nightlight_mins", resolvedLang, { label: sceneLabel, mins }) : sceneLabel;
   }
   if (s.kind === "evening_lights") {
-    return `${formatSolarOffset("sunset", resolveSummarySunsetOffset(s.offset_sec, states))} · Every day`;
+    const solar = formatSolarOffset("sunset", resolveSummarySunsetOffset(s.offset_sec, states), resolvedLang);
+    return t("routine_solar_every_day", resolvedLang, { solar });
   }
   if (s.kind === "coming_home") {
-    return `After ${formatSolarOffset("sunset", resolveSummarySunsetOffset(s.offset_sec, states)).toLowerCase()}`;
+    const sun = formatSolarOffset("sunset", resolveSummarySunsetOffset(s.offset_sec, states), resolvedLang).toLowerCase();
+    return t("routine_after_sun", resolvedLang, { sun });
   }
   if (s.kind === "leaving_home") {
-    return s.target_label ? `Turn off ${s.target_label}` : "Turn off lights";
+    return s.target_label
+      ? t("routine_turn_off_target", resolvedLang, { target: s.target_label })
+      : t("routine_turn_off_lights", resolvedLang);
   }
   if (s.kind === "away") {
-    const start = formatSolarOffset("sunset", s.offset_sec);
+    const start = formatSolarOffset("sunset", s.offset_sec, resolvedLang);
     const stop = formatClockTime(resolveSummaryTime(s.stop_time, states), hass);
     return stop ? `${start}–${stop}` : start;
   }
@@ -321,18 +355,18 @@ export function formatRoutineSummary(
     const parts = (Array.isArray(s.triggers) ? s.triggers : [])
       .map((trig) =>
         trig.kind === "sun"
-          ? formatSolarOffset(trig.event, trig.offset_sec)
+          ? formatSolarOffset(trig.event, trig.offset_sec, resolvedLang)
           : formatClockTime(resolveSummaryTime(trig, states), hass),
       )
       .filter(Boolean);
     if (!parts.length) return "";
     const dayLabel = Array.isArray(s.weekdays)
-      ? formatWeekdays(s.weekdays)
+      ? formatWeekdays(s.weekdays, resolvedLang)
       : s.workday === "on"
-        ? "Workdays"
+        ? t("routine_workdays", resolvedLang)
         : s.workday === "off"
-          ? "Days off"
-          : "Every day";
+          ? t("routine_days_off", resolvedLang)
+          : t("routine_every_day", resolvedLang);
     return `${parts.join(", ")} · ${dayLabel}`;
   }
   return "";
@@ -425,17 +459,20 @@ export function makeRoutineControl({
   id,
   isScript,
   getHass,
-  title = isScript ? "Run" : undefined,
+  title,
+  lang,
 }: {
   id: string;
   isScript: boolean;
   getHass: () => HomeAssistant | null | undefined;
   title?: string;
+  lang?: LangSource;
 }): RoutineControlElement {
   if (isScript) {
+    const resolvedTitle = title !== undefined ? title : t("common_run", lang !== undefined ? lang : getHass());
     const btn: HTMLButtonElement = mk(
       "button",
-      { type: "button", className: "run-btn", ...(title !== undefined ? { title } : {}) },
+      { type: "button", className: "run-btn", ...(resolvedTitle !== undefined ? { title: resolvedTitle } : {}) },
       haIcon("mdi:play"),
     );
     btn.addEventListener("click", (ev: Event) => {

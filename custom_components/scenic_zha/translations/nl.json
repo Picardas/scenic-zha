@@ -693,6 +693,34 @@
       },
       "library": {
         "name": "Scenic-ZHA-bibliotheek"
+      },
+      "health": {
+        "name": "Status",
+        "state": {
+          "healthy": "Gezond",
+          "lamps_unresponsive": "Lampen reageren niet",
+          "compat_degraded": "Compatibiliteit verminderd"
+        },
+        "state_attributes": {
+          "unresponsive_count": {
+            "name": "Aantal niet-reagerende lampen"
+          },
+          "unresponsive_lamps": {
+            "name": "Niet-reagerende lampen"
+          },
+          "degraded_seams": {
+            "name": "Verminderde compatibiliteitsonderdelen"
+          },
+          "standard_add_lamps": {
+            "name": "Lampen met standaard Add Scene"
+          },
+          "direct_fallback_lamps": {
+            "name": "Lampen met directe terugval"
+          },
+          "limited_table_lamps": {
+            "name": "Lampen met beperkte scènetabel"
+          }
+        }
       }
     },
     "switch": {
@@ -802,6 +830,28 @@
     "rewrite_scenes": {
       "name": "Scènes opnieuw schrijven",
       "description": "Stuurt de scènes van deze kamer opnieuw naar de lampen bij volgend gebruik. Handig na het resetten of opnieuw koppelen van een lamp."
+    }
+  },
+  "issues": {
+    "zha_compat_transition": {
+      "title": "ZHA-overgangsregistratie is gewijzigd",
+      "description": "ZHA heeft de manier gewijzigd waarop lampen overgangen bijhouden, waardoor onderdrukking tijdens fades is uitgeschakeld totdat Scenic-ZHA wordt bijgewerkt."
+    },
+    "zha_compat_color": {
+      "title": "ZHA-kleurstatus van lampen is gewijzigd",
+      "description": "ZHA heeft de manier gewijzigd waarop lampen hun kleur opslaan, waardoor lampen na een scène mogelijk nog hun vorige kleur tonen totdat Scenic-ZHA wordt bijgewerkt."
+    },
+    "zha_compat_class": {
+      "title": "Interne ZHA-lampkoppeling is gewijzigd",
+      "description": "De geïnstalleerde versie van ZHA heeft interne Light-attributen of -methoden gewijzigd waarop Scenic-ZHA vertrouwt. Controleer of er een update voor Scenic-ZHA beschikbaar is."
+    },
+    "lovelace_compat_degraded": {
+      "title": "Lovelace-dashboardherkenning is beperkt",
+      "description": "Scenic-ZHA kon de Lovelace-dashboards van Home Assistant niet uitlezen. Dashboarddetectie is beperkt totdat Scenic-ZHA wordt bijgewerkt."
+    },
+    "automations_compat_degraded": {
+      "title": "Uitlezen van automatiseringen is beperkt",
+      "description": "Scenic-ZHA kon de configuratie van automatiseringen of scripts van Home Assistant niet uitlezen, waardoor routines mogelijk zonder hun scènes en helpers worden getoond totdat Scenic-ZHA wordt bijgewerkt."
     }
   }
 }

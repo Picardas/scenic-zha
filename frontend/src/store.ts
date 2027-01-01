@@ -1,4 +1,5 @@
 import { CARD_RETRY_S, CARD_TRIES, DOMAIN, SHARED_RETRY_S, SHARED_TRIES } from "./constants.ts";
+import { t, type LangSource, type TranslationKey } from "./i18n.ts";
 import { preloadSceneImages } from "./images.ts";
 import { isStateUnavailable, reconcileUnresponsive } from "./offline.ts";
 import { lightBars, pickedTiles, shared } from "./state.ts";
@@ -436,7 +437,7 @@ export function changeShared(
       shared.data = prev;
       notifySharedCards();
     }
-    toast(`Couldn't save that: ${errorText(err)}`);
+    toast(t("err_could_not_save", hass, { error: errorText(err, hass) }));
   });
 }
 
@@ -472,19 +473,22 @@ export function waitForZoneScene(
   });
 }
 
-const ERROR_MESSAGES: Record<string, string> = {
-  name_taken: "A scene with that name already exists",
-  too_many: "Scene limit reached. Delete one first.",
-  scene_in_use: "This scene is in use",
-  unknown_scene: "One of those scenes is no longer available",
-  unauthorized: "You can't edit these scenes",
-  not_found: "Room or scene not found",
-  not_loaded: "Scenic-ZHA isn't loaded right now",
+const ERROR_KEYS: Record<string, TranslationKey> = {
+  name_taken: "err_name_taken",
+  too_many: "err_too_many",
+  scene_in_use: "err_scene_in_use",
+  unknown_scene: "err_unknown_scene",
+  unauthorized: "err_unauthorized",
+  not_found: "err_not_found",
+  not_loaded: "err_not_loaded",
 };
 
-export const errorText = (err: unknown): string => {
+export const errorText = (err: unknown, lang: LangSource = "en"): string => {
   const e = err as HaError | null | undefined;
-  return e?.message || (e?.code ? ERROR_MESSAGES[e.code] : undefined) || e?.code || String(err);
+  const key = e?.code && Object.prototype.hasOwnProperty.call(ERROR_KEYS, e.code)
+    ? ERROR_KEYS[e.code]
+    : undefined;
+  return e?.message || (key ? t(key, lang) : undefined) || e?.code || String(err);
 };
 
 export function toast(message: string): void {
