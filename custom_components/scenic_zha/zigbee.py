@@ -670,6 +670,19 @@ def async_find_rooms(
     return {zone.zone_id: zone for zone in zones}, known
 
 
+def _is_room_device(hass: HomeAssistant, device_id: str) -> bool:
+    """Return True if the device belongs to ZHA or owns a light or switch entity."""
+    device = dr.async_get(hass).async_get(device_id)
+    if device is None:
+        return False
+    return any(domain == "zha" for domain, _ in device.identifiers) or any(
+        entry.domain in ("light", "switch")
+        for entry in er.async_entries_for_device(
+            er.async_get(hass), device.id, include_disabled_entities=True
+        )
+    )
+
+
 @callback
 def async_listen_room_changes(hass: HomeAssistant, on_change: Callable[[], None]) -> CALLBACK_TYPE:
     """
@@ -713,7 +726,11 @@ def async_listen_room_changes(hass: HomeAssistant, on_change: Callable[[], None]
     @callback
     def _handle_device_registry(event: Event[dr.EventDeviceRegistryUpdatedData]) -> None:
         data = event.data
-        if data["action"] == "update" and "area_id" in data["changes"]:
+        if (
+            data["action"] == "update"
+            and "area_id" in data["changes"]
+            and _is_room_device(hass, data["device_id"])
+        ):
             debouncer.async_schedule_call()
 
     unsub_zha = async_dispatcher_connect(hass, ZHA_GW_MSG, _handle_message)

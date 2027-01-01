@@ -1069,3 +1069,30 @@ async def test_async_listen_room_changes_debounces(
         assert len(calls) == expected
     finally:
         unsub()
+
+
+async def test_async_listen_room_changes_ignores_non_zha_device(
+    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
+    entity_registry: er.EntityRegistry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Area updates on non-ZHA devices without light or switch entities are ignored."""
+    calls: list[None] = []
+    unsub = async_listen_room_changes(hass, lambda: calls.append(None))
+    try:
+        other_entry = MockConfigEntry(domain="esphome")
+        other_entry.add_to_hass(hass)
+        other_dev = device_registry.async_get_or_create(
+            config_entry_id=other_entry.entry_id, identifiers={("esphome", "thermostat")}
+        )
+        entity_registry.async_get_or_create(
+            "sensor", "esphome", "thermostat_temp", device_id=other_dev.id
+        )
+        device_registry.async_update_device(other_dev.id, area_id="hall")
+        freezer.tick(timedelta(seconds=6))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+        assert calls == []
+    finally:
+        unsub()

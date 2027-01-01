@@ -250,6 +250,13 @@ class ZoneScene(BaseScene):
             self.async_write_ha_state()
 
     @callback
+    def _sync_custom_name(self, name: str) -> None:
+        """Update `_attr_name` and write HA state only when the custom scene name changed."""
+        if getattr(self, "_attr_name", None) != name:
+            self._attr_name = name
+            self.async_write_ha_state()
+
+    @callback
     def _handle_library_updated(self) -> None:
         """
         Show the current name of a custom or room-renamed scene.
@@ -259,24 +266,20 @@ class ZoneScene(BaseScene):
         """
         # a removed scene's entity is being removed by the platform
         if (schedule := self._manager.custom_smart_scenes.get(self._key)) is not None:
-            self._attr_name = schedule.name
-            self.async_write_ha_state()
+            self._sync_custom_name(schedule.name)
             return
         effect = self._manager.effects.get(self._key)
         if effect is not None and effect.source is PaletteSource.CUSTOM:
-            self._attr_name = effect.name
-            self.async_write_ha_state()
+            self._sync_custom_name(effect.name)
             return
         palette = self._manager.palettes.get(self._key)
         if palette is not None and palette.source is PaletteSource.CUSTOM:
-            self._attr_name = palette.name
-            self.async_write_ha_state()
+            self._sync_custom_name(palette.name)
             return
         if (zone := self._manager.zones.get(self._zone_id)) is not None:
             for captured in zone.captured_scenes:
                 if captured.key == self._key:
-                    self._attr_name = captured.name
-                    self.async_write_ha_state()
+                    self._sync_custom_name(captured.name)
                     return
             self._sync_builtin_name(zone)
 

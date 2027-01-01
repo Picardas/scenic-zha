@@ -1,6 +1,7 @@
 """Saved scenes: the current state of a zone's lamps, captured in the options and recalled."""
 
 from typing import Any
+from unittest.mock import patch
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
@@ -321,3 +322,16 @@ async def _edit(
         assert scene is not None
         manager.editor.async_save_captured_scene(ZONE_ID, scene, is_new=False, replaced=True)
     await hass.async_block_till_done()
+
+
+async def test_save_captured_scene_calls_library_updated(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    """Saving a captured scene routes through library_updated to drop stale state and save."""
+    manager = loaded.runtime_data
+    scene = manager.build_captured_scene(manager.zones[ZONE_ID], None, "Reading Corner")
+    assert scene is not None
+    with patch.object(manager, "library_updated", wraps=manager.library_updated) as spy:
+        manager.editor.async_save_captured_scene(ZONE_ID, scene, is_new=True)
+        await hass.async_block_till_done()
+    spy.assert_called_once()

@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 import logging
+import sys
 from unittest.mock import AsyncMock
 
 from homeassistant.const import ATTR_ENTITY_ID, STATE_UNKNOWN
@@ -297,6 +298,46 @@ async def test_scene_area_sync_and_manual_override(
     entity_registry.async_update_entity("light.zone_group", area_id=living.id)
     await hass.async_block_till_done()
     assert entity_registry.async_get("scene.zone_group_relax").area_id is None
+
+
+async def test_unchanged_custom_scene_skips_state_write_on_library_update(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    """SIGNAL_LIBRARY_UPDATED only writes state for custom scenes whose name changed."""
+    manager = loaded.runtime_data
+    entity_platform = hass.data["entity_components"]["scene"]
+    scene_a = entity_platform.get_entity(SCENE_A)
+    scene_b = entity_platform.get_entity(SCENE_B)
+    assert isinstance(scene_a, ZoneScene)
+    assert isinstance(scene_b, ZoneScene)
+    writes_a: list[None] = []
+    writes_b: list[None] = []
+    orig_a = scene_a.async_write_ha_state
+    orig_b = scene_b.async_write_ha_state
+
+    def _spy_a() -> None:
+        if sys._getframe(1).f_code.co_name == "_sync_custom_name":
+            writes_a.append(None)
+        orig_a()
+
+    def _spy_b() -> None:
+        if sys._getframe(1).f_code.co_name == "_sync_custom_name":
+            writes_b.append(None)
+        orig_b()
+
+    scene_a.async_write_ha_state = _spy_a  # type: ignore[method-assign]
+    scene_b.async_write_ha_state = _spy_b  # type: ignore[method-assign]
+
+    manager.library_updated()
+    await hass.async_block_till_done()
+    assert writes_a == []
+    assert writes_b == []
+
+    set_palettes(manager, [palette("custom:b", name="Renamed B")])
+    await hass.async_block_till_done()
+    assert writes_a == []
+    assert len(writes_b) == 1
+    assert hass.states.get(SCENE_B).name == "Zone group Renamed B"
 
 
 async def _offer(hass: HomeAssistant, entry: MockConfigEntry, palettes: list[str]) -> None:

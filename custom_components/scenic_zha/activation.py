@@ -457,12 +457,13 @@ class ActivationCoordinator:
         activation = self._validate_activation(activation)
         outcome: ActivationOutcome | None = None
         dispatch_only = self._filter_responsive_targets(zone, included_lamps, lamps, effective_only)
+        dispatch_groupcast = effective_groupcast and dispatch_only is effective_only
         self._starting.add(zone_id)
         try:
             try:
-                await self._before_dispatch(activation, dispatch_only)
+                await self._before_dispatch(activation, effective_only, sent_only=dispatch_only)
                 outcome = await self._dispatch_activation(
-                    activation, only=dispatch_only, groupcast=effective_groupcast
+                    activation, only=dispatch_only, groupcast=dispatch_groupcast
                 )
             except TransportError as err:
                 if zone.group_id is None and len(included_lamps) == 1:
@@ -667,7 +668,13 @@ class ActivationCoordinator:
             groupcast=groupcast,
         )
 
-    async def _before_dispatch(self, activation: Activation, only: Sequence[Lamp] | None) -> None:
+    async def _before_dispatch(
+        self,
+        activation: Activation,
+        only: Sequence[Lamp] | None,
+        *,
+        sent_only: Sequence[Lamp] | None = None,
+    ) -> None:
         """Ignore the start's own lamp changes and best-effort stop any running Hue effects."""
         zone = activation.zone
         zone_id = zone.zone_id
@@ -685,10 +692,12 @@ class ActivationCoordinator:
         self._manager.tracker.begin_activation(
             zone_id, activation.context.id, [nested_zone.zone_id for nested_zone, _ in nested]
         )
+        effect_targets = only if sent_only is None else sent_only
         to_stop = [
             lamp
             for lamp in activation.lamps
-            if (only is None or lamp in only) and lamp.ieee in self._active_effect_lamps
+            if (effect_targets is None or lamp in effect_targets)
+            and lamp.ieee in self._active_effect_lamps
         ]
         if not to_stop:
             return
@@ -881,9 +890,11 @@ class ActivationCoordinator:
         entity_ids = {lamp.entity_id for lamp in lamps}
         found = []
         for other in self._manager.zones.values():
+            other_lock = self._locks.get(other.zone_id)
             if (
                 other.zone_id == zone_id
                 or other.zone_id in self._starting
+                or (other_lock is not None and other_lock.locked())
                 or self._manager.zone_light_entity_id(other) is None
             ):
                 continue

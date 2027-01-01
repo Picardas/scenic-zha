@@ -910,6 +910,24 @@ async def test_ui_options_stream_updates_on_option_change_and_unload(
         }
 
 
+async def test_ui_options_ignores_unloaded_config_entry(
+    hass: HomeAssistant, loaded: MockConfigEntry, direct_ws_clients: dict[str, Any]
+) -> None:
+    """websocket_ui_options skips unloaded config entries whose runtime_data is unset."""
+    unloaded = MockConfigEntry(domain=DOMAIN, unique_id="unloaded-extra")
+    unloaded.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        loaded, options={**loaded.options, CONF_RECOLOUR_LIGHT_CARDS: True}
+    )
+    client = direct_ws_clients["admin"]
+    await ws_ok(client, "ui_options")
+    assert (await client.receive_json())["event"] == {
+        CONF_RECOLOUR_LIGHT_CARDS: True,
+        CONF_REDIRECT_OVERVIEW_LIGHTS: False,
+        "dashboard_path": None,
+    }
+
+
 async def test_dashboard_store_roundtrip_and_pruning(
     hass: HomeAssistant,
     entry: MockConfigEntry,
@@ -1460,26 +1478,49 @@ async def test_group_scene_activation_skips_unresponsive_and_marks_failed_fallba
 
     # Mark lamp 2 unresponsive before activating a group scene.
     manager.record_dispatch_health((lamp(2).ieee,))
-    transport.assumed.clear()
+    transport.clear()
     await manager.async_activate(ZONE_ID, "relax")
     await hass.async_block_till_done()
 
-    # Lamp 2 was excluded from activation targets so it was neither assumed nor messaged.
+    # Lamp 2 was excluded from activation targets and groupcast was disabled.
+    assert (
+        transport.group_commands,
+        transport.groupcasts,
+        transport.signify_group_commands,
+    ) == ([], [], [])
+    assert lamp(2).ieee not in {ieee for ieee, _, _, _ in transport.commands}
+    assert lamp(2).ieee not in {ieee for ieee, _, _ in transport.requests}
+    assert lamp(1).ieee in {ieee for ieee, _, _, _ in transport.commands}
     assumed_ieees = set(transport.assumed)
     assert lamp(2).ieee not in assumed_ieees
     assert lamp(1).ieee in assumed_ieees
     assert "light.lamp_02" in manager.unresponsive_lamp_entity_ids()
 
-    # Palette colour for online lamp 4 stays unchanged when lamp 2 is skipped.
+    # Palette colour for online lamp 4 stays unchanged when lamp 2 is skipped via unicast.
     turn_on_calls.clear()
+    transport.clear()
     await manager.async_activate(ZONE_ID, "custom:a")
     await hass.async_block_till_done()
+    assert (transport.groupcasts, transport.group_commands) == ([], [])
+    assert lamp(2).ieee not in {ieee for ieee, _ in transport.unicasts}
+    assert lamp(2).ieee not in {ieee for ieee, _, _ in transport.requests}
+    assert lamp(1).ieee in {ieee for ieee, _ in transport.unicasts}
     partial_lamp4_xy = next(
         call.data.get("xy_color")
         for call in turn_on_calls
         if call.data.get("entity_id") == "light.lamp_04"
     )
     assert partial_lamp4_xy == baseline_lamp4_xy
+
+    # Native Hue effect skips lamp 2 via unicast and never records it as running an effect.
+    transport.clear()
+    await manager.async_activate(ZONE_ID, "candle")
+    await hass.async_block_till_done()
+    assert transport.signify_group_commands == []
+    assert lamp(2).ieee not in {ieee for ieee, _, _, _ in transport.signify_commands}
+    assert lamp(2).ieee not in manager._active_effect_lamps
+    assert lamp(1).ieee in {ieee for ieee, _, _, _ in transport.signify_commands}
+    assert lamp(1).ieee in manager._active_effect_lamps
 
     # When fallback light.turn_on fails for a lamp (e.g. lamp 3), it is marked unresponsive.
     async def _fail_lamp3(call: Any) -> None:
@@ -1493,7 +1534,7 @@ async def test_group_scene_activation_skips_unresponsive_and_marks_failed_fallba
 
     # When ALL lamps in a group are marked unresponsive, dispatch still attempts recovery.
     manager.record_dispatch_health(lamp(n).ieee for n in range(1, 5))
-    transport.assumed.clear()
+    transport.clear()
     await manager.async_activate(ZONE_ID, "relax")
     await hass.async_block_till_done()
     assert set(transport.assumed) != set()

@@ -226,3 +226,37 @@ async def test_pausing_whole_house_and_customized_slot_mismatch(
         assert manager.zone_scene_matches(whole, room, "natural_light") is False
         room.scene_excluded_lamps["natural_light"] = [lamp(3).ieee]
         assert manager.zone_scene_matches(whole, room, "natural_light") is True
+
+
+@pytest.mark.usefixtures("zha")
+async def test_partial_offline_umbrella_arms_and_mirrors_nested_zones_symmetrically(
+    hass: HomeAssistant, entry: MockConfigEntry, transport: FakeTransport
+) -> None:
+    """Umbrella activation with one unresponsive lamp keeps nested mirroring symmetric."""
+    async with open_manager(hass, entry, palettes=[palette("custom:a")], restore=True) as manager:
+        cleared = [capture_signal(hass, SIGNAL_ZONE_CLEARED.format(zid)) for zid in ZONES]
+        manager.record_dispatch_health((lamp(2).ieee,))
+        transport.clear()
+
+        await manager.async_activate(ZONE_ID, "custom:a")
+        await hass.async_block_till_done()
+
+        assert transport.groupcasts == []
+        assert lamp(2).ieee not in {ieee for ieee, _ in transport.unicasts}
+        assert lamp(1).ieee in {ieee for ieee, _ in transport.unicasts}
+        assert _shown(manager) == [("custom:a", None)] * 3
+        assert cleared == [[], [], []]
+
+
+@pytest.mark.usefixtures("zha")
+async def test_mirror_skips_nested_zone_whose_lock_is_held(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Parent activation skips mirroring into a child zone whose activation lock is held."""
+    async with open_manager(hass, entry, palettes=[palette("custom:a")], restore=True) as manager:
+        async with manager.zone_lock(ROOMS[0]):
+            await manager.async_activate(ZONE_ID, "custom:a")
+
+        assert manager.zone_record(ZONE_ID).active_key == "custom:a"
+        assert manager.zone_record(ROOMS[0]).active_key is None
+        assert manager.zone_record(ROOMS[1]).active_key == "custom:a"

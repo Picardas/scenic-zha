@@ -345,7 +345,7 @@ class SceneEditor:
         self._manager.persist_zones()
         if excluded_changed and self._manager.zone_record(zone_id).active_key == scene.key:
             self._manager.retrack_active_zone(zone)
-        async_dispatcher_send(self._hass, SIGNAL_LIBRARY_UPDATED)
+        self._manager.library_updated()
         self._manager.dashboard_state.notify()
 
     async def async_save_and_apply_captured_scene(

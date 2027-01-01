@@ -573,7 +573,7 @@ async def websocket_ui_options(
     entry = next(
         (
             candidate
-            for candidate in hass.config_entries.async_entries(DOMAIN)
+            for candidate in hass.config_entries.async_loaded_entries(DOMAIN)
             if candidate.runtime_data is manager
         ),
         None,
