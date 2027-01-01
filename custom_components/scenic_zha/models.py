@@ -755,7 +755,8 @@ class ZoneConfig:
     :param smart_scene_settings: Per-zone overrides for built-in smart scenes.
     :param smart_scenes: Keys of the smart scenes offered in the zone (built-in keys in
         `SMART_SCENE_KEYS` and custom `smart:<ulid>` keys).
-    :param scene_excluded_lamps: Per-scene excluded lamp IEEEs (scenes leave those lamps alone).
+    :param scene_excluded_lamps: Per-scene excluded lamp IEEEs (scenes turn those lamps off on
+        activation).
     """
 
     group_id: int | None

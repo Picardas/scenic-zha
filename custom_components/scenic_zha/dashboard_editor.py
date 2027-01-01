@@ -1314,8 +1314,9 @@ async def websocket_end_preview(
     }
 )
 @websocket_api.require_admin
-@with_manager
-def websocket_save_captured_scene(
+@websocket_api.async_response
+@with_async_manager
+async def websocket_save_captured_scene(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
@@ -1351,12 +1352,13 @@ def websocket_save_captured_scene(
     if saved is None:
         connection.send_error(msg["id"], ERR_TOO_MANY, "Scene limit reached. Delete one first.")
         return
-    manager.editor.async_save_captured_scene(
+    await manager.editor.async_save_and_apply_captured_scene(
         zone_id,
         saved,
         is_new=(existing is None),
         replaced=should_replace,
         excluded_ieees=excluded_ieees,
+        context=connection.context(msg),
     )
     connection.send_result(msg["id"], {"key": saved.key})
 

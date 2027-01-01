@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 import contextlib
 from dataclasses import dataclass, replace
 import logging
@@ -221,6 +221,7 @@ class ActivationCoordinator:
                     lamps=all_lamps,
                     only=[lamp for lamp, _ in on_dynamic],
                     groupcast=len(on_dynamic) == len(all_dynamic),
+                    turn_off_excluded=False,
                 )
             else:
                 # the rooms inside the zone that show the palette pause or play with it
@@ -385,6 +386,7 @@ class ActivationCoordinator:
         lamps: list[Lamp] | None = None,
         only: Sequence[Lamp] | None = None,
         groupcast: bool = True,
+        turn_off_excluded: bool = True,
     ) -> ActivationOutcome:
         """Start a scene on a zone; the caller must hold `self._locks[zone_id]`."""
         if self._manager.is_closed:
@@ -426,7 +428,7 @@ class ActivationCoordinator:
             )
         ) is None:
             return ActivationOutcome()
-        included_lamps, effective_only, effective_groupcast = resolved
+        included_lamps, excluded_lamps, effective_only, effective_groupcast = resolved
         run_dynamic: bool | None = (
             len(self._manager.catalog.zone_palette(zone, self._manager.palettes[key]).colors)
             >= MIN_ANIMATED_COLORS
@@ -466,13 +468,43 @@ class ActivationCoordinator:
                 if zone.group_id is None and len(included_lamps) == 1:
                     self._manager.record_dispatch_health((included_lamps[0].ieee,))
                 raise send_failed(err) from err
-            self._after_dispatch(activation, outcome, effective_only, sent_only=dispatch_only)
-            if activation.emit_activated:
-                await self._async_switch_on_plugs(zone, activation.context)
+            await self._async_complete_activation(
+                activation,
+                outcome,
+                excluded_lamps,
+                effective_only,
+                dispatch_only,
+                turn_off_excluded=turn_off_excluded,
+            )
         finally:
             self._starting.discard(zone_id)
             self._finish_dispatch(activation, outcome)
         return outcome
+
+    async def _async_complete_activation(
+        self,
+        activation: Activation,
+        outcome: ActivationOutcome,
+        excluded_lamps: list[Lamp],
+        effective_only: Sequence[Lamp] | None,
+        dispatch_only: Sequence[Lamp] | None,
+        *,
+        turn_off_excluded: bool,
+    ) -> None:
+        """Turn off excluded lamps, record tracking, and switch on plugs after dispatch."""
+        if turn_off_excluded and effective_only is None and excluded_lamps:
+            await self.async_turn_off_lamps_locked(
+                activation.zone,
+                excluded_lamps,
+                transition=activation.transition,
+                context=activation.context,
+                record_stopped_effects=True,
+            )
+            if self._manager.is_closed:
+                return
+        self._after_dispatch(activation, outcome, effective_only, sent_only=dispatch_only)
+        if activation.emit_activated:
+            await self._async_switch_on_plugs(activation.zone, activation.context)
 
     @callback
     def _resolve_activation_targets(
@@ -482,12 +514,16 @@ class ActivationCoordinator:
         lamps: list[Lamp] | None,
         only: Sequence[Lamp] | None,
         groupcast: bool,
-    ) -> tuple[list[Lamp], Sequence[Lamp] | None, bool] | None:
+    ) -> tuple[list[Lamp], list[Lamp], Sequence[Lamp] | None, bool] | None:
         """Filter activation targets by exclusions; return None when nothing should be sent."""
         zone_lamps = self._manager.zone_lamps(zone) if lamps is None else lamps
-        has_exclusions = bool(zone.excluded_lamps_for(effective_owner_key))
+        excluded_ieees = zone.excluded_lamps_for(effective_owner_key)
+        has_exclusions = bool(excluded_ieees)
         included_lamps = self._manager.catalog.scene_included_lamps(
             zone, zone_lamps, effective_owner_key
+        )
+        excluded_lamps = (
+            [lamp for lamp in zone_lamps if lamp.ieee in excluded_ieees] if has_exclusions else []
         )
         if zone_lamps and not included_lamps:
             all_included = self._manager.catalog.scene_included_lamps(
@@ -510,7 +546,7 @@ class ActivationCoordinator:
                 return None
         else:
             effective_only = None
-        return included_lamps, effective_only, groupcast and not has_exclusions
+        return included_lamps, excluded_lamps, effective_only, groupcast and not has_exclusions
 
     @callback
     def _filter_responsive_targets(
@@ -910,6 +946,99 @@ class ActivationCoordinator:
             async_dispatcher_send(self._hass, SIGNAL_SMART_SCENE_SLOT.format(zone_id), None)
 
     @callback
+    def _clear_emptied_effect_zones(
+        self,
+        affected_zones: Iterable[str],
+        context: Context | None,
+        *,
+        skip_zone_id: str | None = None,
+    ) -> None:
+        """Clear effect zones that no longer have any active effect lamps."""
+        zone_records = self._manager.storage.zone_records
+        for affected_zone_id in affected_zones:
+            if affected_zone_id == skip_zone_id:
+                continue
+            if (
+                (rec := zone_records.get(affected_zone_id)) is not None
+                and rec.active_kind is SceneKind.EFFECT
+                and affected_zone_id not in self._active_effect_lamps.values()
+            ):
+                self.async_clear_zone(affected_zone_id, context)
+
+    async def async_turn_off_lamps_locked(
+        self,
+        zone: ZoneConfig,
+        lamps: Sequence[Lamp],
+        *,
+        transition: float | None = None,
+        context: Context | None = None,
+        skip_unresponsive: bool = True,
+        record_stopped_effects: bool = False,
+        skip_own_effect_clear: bool = False,
+    ) -> list[Lamp]:
+        """Switch off `lamps` in `zone` under the zone lock and clear their per-lamp state."""
+        targets = (
+            [lamp for lamp in lamps if lamp.ieee not in self._health.unresponsive_ieees]
+            if skip_unresponsive and zone.group_id is not None and self._health.unresponsive_ieees
+            else list(lamps)
+        )
+        if not targets:
+            return []
+        ok, failed = await self._manager.dispatcher.async_turn_off_lamps(
+            targets, transition=transition, context=context
+        )
+        if self._manager.is_closed:
+            return ok
+        self._manager.record_dispatch_health(
+            (lamp.ieee for lamp in failed), (lamp.ieee for lamp in ok)
+        )
+        if not ok:
+            return []
+        ok_ieees = [lamp.ieee for lamp in ok]
+        self._manager.fade_poller.stop_lamps(ok_ieees)
+        self._manager.lamp_controller.clear(ok_ieees)
+        affected_effect_zones: set[str] = set()
+        for lamp in ok:
+            if (prev_zone_id := self._active_effect_lamps.pop(lamp.ieee, None)) is not None:
+                affected_effect_zones.add(prev_zone_id)
+            self._active_effect_bases.pop(lamp.ieee, None)
+        if affected_effect_zones:
+            self._manager.schedule_save()
+            if record_stopped_effects:
+                self._stopped_effect_zones.setdefault(zone.zone_id, set()).update(
+                    affected_effect_zones
+                )
+            else:
+                self._clear_emptied_effect_zones(
+                    affected_effect_zones,
+                    context,
+                    skip_zone_id=zone.zone_id if skip_own_effect_clear else None,
+                )
+                self._manager.notify_playback_updated()
+        return ok
+
+    async def async_turn_off_ieees_locked(
+        self,
+        zone: ZoneConfig,
+        ieees: Collection[str],
+        *,
+        context: Context | None = None,
+        skip_own_effect_clear: bool = False,
+    ) -> list[Lamp]:
+        """Resolve available `ieees` in `zone` and switch them off under the zone lock."""
+        if not ieees:
+            return []
+        try:
+            lamps = [lamp for lamp in self._manager.zone_lamps(zone) if lamp.ieee in ieees]
+        except HomeAssistantError:
+            return []
+        if not lamps:
+            return []
+        return await self.async_turn_off_lamps_locked(
+            zone, lamps, context=context, skip_own_effect_clear=skip_own_effect_clear
+        )
+
+    @callback
     def _finish_dispatch(self, activation: Activation, outcome: ActivationOutcome | None) -> None:
         """Clear stolen effect zones and restore external change tracking for the zone."""
         try:
@@ -917,16 +1046,11 @@ class ActivationCoordinator:
             zones_to_check = (
                 affected | {activation.zone.zone_id} if outcome is None and affected else affected
             )
-            zone_records = self._manager.storage.zone_records
-            for affected_zone_id in zones_to_check:
-                if outcome is not None and affected_zone_id == activation.zone.zone_id:
-                    continue
-                if (
-                    (rec := zone_records.get(affected_zone_id)) is not None
-                    and rec.active_kind is SceneKind.EFFECT
-                    and affected_zone_id not in self._active_effect_lamps.values()
-                ):
-                    self.async_clear_zone(affected_zone_id, activation.context)
+            self._clear_emptied_effect_zones(
+                zones_to_check,
+                activation.context,
+                skip_zone_id=activation.zone.zone_id if outcome is not None else None,
+            )
             if outcome is None and affected:
                 self._manager.notify_playback_updated()
         finally:

@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from homeassistant.auth.const import GROUP_ID_USER
 from homeassistant.components.automation import DOMAIN as AUTOMATION_DOMAIN
 from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL, UrlManager
-from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_ON, STATE_UNAVAILABLE
+from homeassistant.const import ATTR_ENTITY_ID, SERVICE_TURN_OFF, SERVICE_TURN_ON, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.setup import async_setup_component
@@ -54,9 +54,10 @@ def no_settle(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 async def hass(hass: HomeAssistant, request: pytest.FixtureRequest) -> HomeAssistant:
-    """Configure UTC, mock light.turn_on, and stub http/frontend whenever `hass` is used."""
+    """Configure UTC, mock light services, and stub http/frontend whenever `hass` is used."""
     await hass.config.async_set_time_zone("UTC")
     async_mock_service(hass, "light", SERVICE_TURN_ON)
+    async_mock_service(hass, "light", SERVICE_TURN_OFF)
     if {"ws_clients", "hass_ws_client"} & set(request.fixturenames):
         assert await async_setup_component(hass, "http", {})
         hass.config.components.add("frontend")
