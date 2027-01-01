@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Collection, Coroutine, Sequence
 from datetime import date, datetime, timedelta, tzinfo
 import logging
 from typing import TYPE_CHECKING, Any, Final
@@ -156,6 +156,7 @@ class SmartSceneRunner:
         emit_activated: bool = False,
         lamps: list[Lamp] | None = None,
         only: list[Lamp] | None = None,
+        turn_off_excluded: bool = True,
     ) -> ActivationOutcome:
         """
         Apply one slot of `smart_key` on `zone`; the caller must hold the zone's lock.
@@ -186,6 +187,7 @@ class SmartSceneRunner:
             lamps=lamps,
             only=only,
             groupcast=only is None,
+            turn_off_excluded=turn_off_excluded,
         )
 
     async def async_activate_locked(
@@ -227,7 +229,13 @@ class SmartSceneRunner:
         )
         return outcome
 
-    async def async_refresh_zone_locked(self, zone: ZoneConfig, smart_key: str) -> None:
+    async def async_refresh_zone_locked(
+        self,
+        zone: ZoneConfig,
+        smart_key: str,
+        *,
+        newly_excluded: Collection[str] = (),
+    ) -> None:
         """
         Re-evaluate and re-arm an active smart scene after its schedule changes.
 
@@ -250,6 +258,10 @@ class SmartSceneRunner:
             return
         self._schedule_boundary(zone.zone_id, smart_key, window)
         self._attach_recovery(zone, smart_key)
+        if newly_excluded:
+            await self._manager.async_turn_off_ieees_locked(zone, newly_excluded)
+            if self._closed:
+                return
         if window.current_slot.scene_key != record.smart_slot_scene:
             if record.smart_slot_scene is None and self._clear_if_zone_off(zone, smart_key):
                 return
@@ -875,6 +887,7 @@ class SmartSceneRunner:
                 emit_activated=False,
                 lamps=lamps,
                 only=only,
+                turn_off_excluded=False,
             )
         except HomeAssistantError as err:
             _LOGGER.warning(

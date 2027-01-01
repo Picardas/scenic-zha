@@ -9,31 +9,44 @@ from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_MODE,
+    ATTR_TRANSITION,
     ATTR_XY_COLOR,
     DOMAIN as LIGHT_DOMAIN,
     ColorMode,
 )
 from homeassistant.const import (
     ATTR_ENTITY_ID,
+    SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed, async_mock_service
+from pytest_homeassistant.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+    async_mock_service,
+)
 
 from custom_components.scenic_zha.dashboard_payloads import _saved_scene_lamps
-from custom_components.scenic_zha.engine import ActivationOutcome, assign_targets
+from custom_components.scenic_zha.engine import ActivationOutcome, TransportError, assign_targets
 from custom_components.scenic_zha.library import drop_zone_attr_key, partition_zone_scenes
 from custom_components.scenic_zha.models import (
     CapturedScene,
+    EffectScene,
+    EffectSettings,
     Lamp,
     LampKind,
     LampState,
+    PaletteSource,
     SceneKind,
+    SmartSceneSchedule,
+    SmartSceneSettings,
+    SmartSceneSlot,
+    TimeSlotKind,
     ZoneConfig,
     ZoneStateRecord,
 )
@@ -47,6 +60,7 @@ from .common import (
     lamp,
     open_manager,
     palette,
+    ws_ok,
 )
 
 EXCLUDED_LAMP = lamp(2)
@@ -110,21 +124,21 @@ def test_zone_config_scene_excluded_lamps_serialization_and_pruning() -> None:
 
 
 @pytest.mark.usefixtures("zha")
-async def test_standard_scene_exclusion_unicasts_preserves_excluded_and_isolates_tracking(
+async def test_standard_scene_exclusion_turns_off_excluded_and_isolates_tracking(
     hass: HomeAssistant,
     entry: MockConfigEntry,
     transport: FakeTransport,
     lamps: list[Lamp],
 ) -> None:
-    """Standard scene skips excluded lamp (on or off), unicasts, and ignores excluded drift."""
+    """Standard scene turns off excluded lamps, forwards transitions, and isolates tracking."""
+    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     for item in lamps:
         hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
-    hass.states.async_set(EXCLUDED_LAMP.entity_id, STATE_OFF)
 
     async with open_manager(hass, entry) as manager:
         zone = manager.zones[ZONE_ID]
         zone.scene_excluded_lamps["relax"] = [EXCLUDED_LAMP.ieee]
-        await manager.async_activate(ZONE_ID, "relax")
+        await manager.async_activate(ZONE_ID, "relax", transition=2.5)
 
         assert not transport.groupcasts
         assert not transport.group_commands
@@ -132,8 +146,18 @@ async def test_standard_scene_exclusion_unicasts_preserves_excluded_and_isolates
         sent_ieees = _sent_ieees(transport)
         assert EXCLUDED_LAMP.ieee not in sent_ieees
         assert {lamp(1).ieee, lamp(3).ieee, lamp(4).ieee} <= sent_ieees
+        # ON dimmable excluded lamp receives light.turn_off with transition.
+        assert [call.data for call in turn_off] == [
+            {ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id, ATTR_TRANSITION: 2.5}
+        ]
 
-        # Excluded lamp turning off/changing does not clear the active scene.
+        # Excluded lamp already off: light.turn_off is still sent, without transition.
+        turn_off.clear()
+        hass.states.async_set(EXCLUDED_LAMP.entity_id, STATE_OFF)
+        await manager.async_activate(ZONE_ID, "relax", transition=2.5)
+        assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
+
+        # Excluded lamp turning on/changing does not clear the active scene.
         hass.states.async_set(
             EXCLUDED_LAMP.entity_id,
             STATE_ON,
@@ -148,6 +172,52 @@ async def test_standard_scene_exclusion_unicasts_preserves_excluded_and_isolates
         await hass.async_block_till_done()
         assert manager.zone_record(ZONE_ID).active_key is None
 
+        # TransportError on included lamps never turns off excluded lamps.
+        turn_off.clear()
+        for item in lamps:
+            hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
+        with (
+            patch.object(
+                manager.dispatcher,
+                "async_recall_static",
+                side_effect=TransportError("boom"),
+            ),
+            pytest.raises(HomeAssistantError),
+        ):
+            await manager.async_activate(ZONE_ID, "relax")
+        assert not turn_off
+
+        # light.turn_off failure marks excluded lamp unresponsive without failing activation,
+        # and the unresponsive excluded lamp is skipped on the next activation.
+        async def _fail_turn_off(_call: ServiceCall) -> None:
+            raise HomeAssistantError("offline")
+
+        hass.services.async_register(LIGHT_DOMAIN, SERVICE_TURN_OFF, _fail_turn_off)
+        await manager.async_activate(ZONE_ID, "relax")
+        assert manager.zone_record(ZONE_ID).active_key == "relax"
+        assert EXCLUDED_LAMP.ieee in manager._health.unresponsive_ieees
+
+        turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+        await manager.async_activate(ZONE_ID, "relax")
+        assert not turn_off
+
+
+@pytest.mark.usefixtures("zha")
+async def test_turn_off_omits_transition_for_on_off_relay(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+) -> None:
+    """On/off relays receive light.turn_off without transition even when one is specified."""
+    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    relay = lamp(2, LampKind.ON_OFF, signify=False, max_mireds=None)
+    hass.states.async_set(relay.entity_id, STATE_ON)
+
+    async with open_manager(hass, entry) as manager:
+        ok, failed = await manager.dispatcher.async_turn_off_lamps([relay], transition=3.0)
+        assert ok == [relay]
+        assert failed == []
+        assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: relay.entity_id}]
+
 
 @pytest.mark.usefixtures("zha")
 async def test_dynamic_palette_and_effect_exclusions(
@@ -156,7 +226,8 @@ async def test_dynamic_palette_and_effect_exclusions(
     transport: FakeTransport,
     lamps: list[Lamp],
 ) -> None:
-    """Dynamic palettes and effects skip excluded lamps and keep their Own Scenes."""
+    """Dynamic palettes and effects turn off excluded lamps and clear their Own Scenes/effects."""
+    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     for item in lamps:
         hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
 
@@ -165,13 +236,14 @@ async def test_dynamic_palette_and_effect_exclusions(
         pal = palette("custom:a")
         expected_targets = assign_targets(list(INCLUDED_LAMPS), zone.clusters, pal)
 
-        # Put an Own Scene on the excluded lamp; zone activations must leave it intact.
+        # Put an Own Scene on the excluded lamp; zone activation turns it off and clears it.
         await manager.lamp_controller.async_start_lamp_scene(
             ZONE_ID, EXCLUDED_LAMP.entity_id, "relax"
         )
         transport.clear()
+        turn_off.clear()
 
-        # Dynamic palette: unicast only, targets match included lamps, playback skips excluded.
+        # Dynamic palette: unicast only, targets match included lamps, excluded turns off.
         zone.scene_excluded_lamps["custom:a"] = [EXCLUDED_LAMP.ieee]
         async with manager.zone_lock(ZONE_ID):
             outcome = await manager.async_activate_locked(ZONE_ID, "custom:a", dynamic=True)
@@ -179,16 +251,24 @@ async def test_dynamic_palette_and_effect_exclusions(
         assert not transport.signify_group_commands
         assert EXCLUDED_LAMP.ieee not in outcome.targets
         assert outcome.targets == expected_targets
-        assert EXCLUDED_LAMP.ieee in manager._lamp_scenes
+        assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
+        assert EXCLUDED_LAMP.ieee not in manager._lamp_scenes
 
+        # Pausing playback skips excluded lamps and does not re-send light.turn_off.
         transport.clear()
+        turn_off.clear()
         await manager.async_set_playing(ZONE_ID, playing=False)
         paused_ieees = _sent_ieees(transport)
         assert EXCLUDED_LAMP.ieee not in paused_ieees
         assert lamp(1).ieee in paused_ieees
+        assert not turn_off
 
-        # Hue effect: no groupcast and no 0xFC03 sent to the excluded lamp.
+        # Put an Own Scene on excluded lamp again, then activate Hue effect.
+        await manager.lamp_controller.async_start_lamp_scene(
+            ZONE_ID, EXCLUDED_LAMP.entity_id, "relax"
+        )
         transport.clear()
+        turn_off.clear()
         zone.effects.append("candle")
         zone.scene_excluded_lamps["candle"] = [EXCLUDED_LAMP.ieee]
         await manager.async_activate(ZONE_ID, "candle")
@@ -200,7 +280,21 @@ async def test_dynamic_palette_and_effect_exclusions(
         }
         assert EXCLUDED_LAMP.ieee not in effect_ieees
         assert lamp(1).ieee in effect_ieees
-        assert EXCLUDED_LAMP.ieee in manager._lamp_scenes
+        assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
+        assert EXCLUDED_LAMP.ieee not in manager._lamp_scenes
+
+        # Turning off an excluded lamp that was the last lamp of another effect zone clears it.
+        other_zone_id = "other_effect_zone"
+        manager._zone_records[other_zone_id] = ZoneStateRecord(
+            active_key="candle", active_kind=SceneKind.EFFECT
+        )
+        manager._active_effect_lamps[EXCLUDED_LAMP.ieee] = other_zone_id
+        manager._active_effect_bases[EXCLUDED_LAMP.ieee] = "candle"
+        turn_off.clear()
+        await manager.async_activate(ZONE_ID, "relax")
+        assert EXCLUDED_LAMP.ieee not in manager._active_effect_lamps
+        assert EXCLUDED_LAMP.ieee not in manager._active_effect_bases
+        assert manager.zone_record(other_zone_id).active_key is None
 
 
 @pytest.mark.usefixtures("zha")
@@ -210,8 +304,9 @@ async def test_captured_scene_exclusion_and_empty_target_guards(
     transport: FakeTransport,
     lamps: list[Lamp],
 ) -> None:
-    """Captured scenes skip excluded lamps and defensive empty-target guards hold."""
+    """Captured scenes turn off excluded lamps and empty-target guards do not turn them off."""
     turn_on = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
+    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     for item in lamps:
         hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
 
@@ -233,6 +328,7 @@ async def test_captured_scene_exclusion_and_empty_target_guards(
 
         transport.clear()
         turn_on.clear()
+        turn_off.clear()
         await manager.async_activate(ZONE_ID, "captured:1")
         assert not transport.groupcasts
         assert not transport.signify_group_commands
@@ -240,15 +336,19 @@ async def test_captured_scene_exclusion_and_empty_target_guards(
         assert EXCLUDED_LAMP.ieee not in recalled_ieees
         assert lamp(1).ieee in recalled_ieees
         assert all(call.data[ATTR_ENTITY_ID] != EXCLUDED_LAMP.entity_id for call in turn_on)
+        assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
 
+        turn_off.clear()
         zone.scene_excluded_lamps["relax"] = [item.ieee for item in lamps]
         with pytest.raises(HomeAssistantError):
             await manager.async_activate(ZONE_ID, "relax")
+        assert not turn_off
 
         zone.scene_excluded_lamps["relax"] = [lamp(1).ieee, lamp(3).ieee, lamp(4).ieee]
         hass.states.async_set(EXCLUDED_LAMP.entity_id, STATE_UNAVAILABLE)
         async with manager.zone_lock(ZONE_ID):
             assert await manager.async_activate_locked(ZONE_ID, "relax") == ActivationOutcome()
+        assert not turn_off
 
 
 @pytest.mark.usefixtures("zha")
@@ -259,7 +359,8 @@ async def test_smart_scene_exclusion_slot_and_recovery(
     freezer: FrozenDateTimeFactory,
     lamps: list[Lamp],
 ) -> None:
-    """Smart scene exclusions apply across start, slot tick, _slot_targets, and recovery."""
+    """Smart scenes turn off excluded lamps on start, skip them on ticks and recovery."""
+    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
     subscriptions: list[tuple[frozenset[str], Callable[[str], None]]] = []
 
     def _listen(
@@ -282,9 +383,28 @@ async def test_smart_scene_exclusion_slot_and_recovery(
             await manager.async_activate(ZONE_ID, "natural_light")
             assert not transport.groupcasts
             assert all(EXCLUDED_LAMP.ieee not in sub[0] for sub in subscriptions)
+            assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
 
-            # Slot boundary ticks skip the excluded lamp.
+            # Activating a 24hr schedule whose active slot is a palette also turns off excluded.
+            pal_smart = SmartSceneSchedule(
+                key="smart:pal",
+                name="Palette Day",
+                slots=(
+                    SmartSceneSlot(TimeSlotKind.TIME, "custom:a", 8, 0),
+                    SmartSceneSlot(TimeSlotKind.TIME, "relax", 20, 0),
+                ),
+            )
+            manager.custom_smart_scenes[pal_smart.key] = pal_smart
+            zone.smart_scenes.append(pal_smart.key)
+            zone.scene_excluded_lamps[pal_smart.key] = [EXCLUDED_LAMP.ieee]
+            turn_off.clear()
+            await manager.async_activate(ZONE_ID, pal_smart.key)
+            assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
+
+            # Return to natural_light and verify slot boundary ticks do not turn off excluded.
+            await manager.async_activate(ZONE_ID, "natural_light")
             transport.clear()
+            turn_off.clear()
             boundary = datetime(2026, 4, 15, 9, 59, tzinfo=UTC)
             freezer.move_to(boundary)
             async_fire_time_changed(hass, boundary)
@@ -292,6 +412,7 @@ async def test_smart_scene_exclusion_slot_and_recovery(
             tick_ieees = _sent_ieees(transport)
             assert EXCLUDED_LAMP.ieee not in tick_ieees
             assert lamp(1).ieee in tick_ieees
+            assert not turn_off
 
             # Catch-up skips an excluded lamp directly and recovers an included lamp.
             runner = manager._smart_scenes
@@ -326,6 +447,174 @@ async def test_smart_scene_exclusion_slot_and_recovery(
             assert slot_only == []
             await hass.async_block_till_done()
             assert manager.zone_record(ZONE_ID).active_key is None
+
+
+@pytest.mark.usefixtures("zha")
+async def test_editing_active_scenes_turns_off_only_newly_excluded(
+    hass: HomeAssistant,
+    smart_entry: MockConfigEntry,
+    lamps: list[Lamp],
+) -> None:
+    """Editing an active scene turns off only newly excluded lamps across scene kinds."""
+    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    for item in lamps:
+        hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
+
+    async with open_manager(hass, smart_entry, palettes=[palette("custom:a")]) as manager:
+        # Active built-in smart scene: newly excluded turns off; unrelated edit does not.
+        await manager.async_activate(ZONE_ID, "natural_light")
+        turn_off.clear()
+        await manager.editor.async_save_zone_scene(
+            ZONE_ID,
+            "natural_light",
+            SmartSceneSettings(),
+            excluded_ieees=[EXCLUDED_LAMP.ieee],
+        )
+        assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
+
+        turn_off.clear()
+        await manager.editor.async_save_zone_scene(
+            ZONE_ID,
+            "natural_light",
+            SmartSceneSettings(transition=120),
+            excluded_ieees=[EXCLUDED_LAMP.ieee],
+        )
+        assert not turn_off
+
+        # Active built-in effect with apply=True.
+        await manager.async_activate(ZONE_ID, "candle")
+        turn_off.clear()
+        await manager.editor.async_save_zone_scene(
+            ZONE_ID,
+            "candle",
+            EffectSettings(brightness=80.0),
+            apply=True,
+            excluded_ieees=[EXCLUDED_LAMP.ieee],
+        )
+        assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
+
+        turn_off.clear()
+        await manager.editor.async_save_zone_scene(
+            ZONE_ID,
+            "candle",
+            EffectSettings(brightness=70.0),
+            apply=True,
+            excluded_ieees=[EXCLUDED_LAMP.ieee],
+        )
+        assert not turn_off
+
+        # Active custom smart scene.
+        custom_smart = SmartSceneSchedule(
+            key="smart:edit",
+            name="Edit Day",
+            slots=(
+                SmartSceneSlot(TimeSlotKind.TIME, "relax", 8, 0),
+                SmartSceneSlot(TimeSlotKind.TIME, "read", 20, 0),
+            ),
+        )
+        await manager.editor.async_save_custom_smart_scene(ZONE_ID, custom_smart, add_to_zone=True)
+        await manager.async_activate(ZONE_ID, custom_smart.key)
+        turn_off.clear()
+        await manager.editor.async_save_custom_smart_scene(
+            ZONE_ID,
+            custom_smart,
+            excluded_ieees=[EXCLUDED_LAMP.ieee],
+        )
+        assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
+
+        turn_off.clear()
+        await manager.editor.async_save_custom_smart_scene(
+            ZONE_ID,
+            SmartSceneSchedule(
+                key=custom_smart.key,
+                name="Edit Day Renamed",
+                slots=custom_smart.slots,
+            ),
+            excluded_ieees=[EXCLUDED_LAMP.ieee],
+        )
+        assert not turn_off
+
+        # Active custom effect.
+        custom_effect = EffectScene(
+            key="effect:edit",
+            base="candle",
+            mireds=400,
+            brightness=80.0,
+            speed=0.5,
+            name="Edit Candle",
+            source=PaletteSource.CUSTOM,
+        )
+        await manager.editor.async_save_custom_effect(ZONE_ID, custom_effect, add_to_zone=True)
+        await manager.async_activate(ZONE_ID, custom_effect.key)
+        turn_off.clear()
+        await manager.editor.async_save_custom_effect(
+            ZONE_ID,
+            custom_effect,
+            excluded_ieees=[EXCLUDED_LAMP.ieee],
+        )
+        assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
+
+        turn_off.clear()
+        await manager.editor.async_save_custom_effect(
+            ZONE_ID,
+            EffectScene(
+                key=custom_effect.key,
+                base="candle",
+                mireds=400,
+                brightness=65.0,
+                speed=0.5,
+                name="Edit Candle",
+                source=PaletteSource.CUSTOM,
+            ),
+            excluded_ieees=[EXCLUDED_LAMP.ieee],
+        )
+        assert not turn_off
+
+
+async def test_editing_active_captured_scene_ws_turns_off_newly_excluded(
+    hass: HomeAssistant,
+    loaded: MockConfigEntry,
+    lamps: list[Lamp],
+    direct_ws_clients: dict[str, Any],
+) -> None:
+    """Editing an active saved scene via websocket turns off only newly excluded lamps."""
+    manager = loaded.runtime_data
+    zone = manager.zones[ZONE_ID]
+    admin = direct_ws_clients["admin"]
+    turn_off = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_OFF)
+    for item in lamps:
+        hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 200})
+
+    captured = CapturedScene(
+        key="captured:edit",
+        name="Edit Saved",
+        scene_id=0x25,
+        lamps={item.ieee: LampState(on=True, level=180) for item in lamps},
+    )
+    zone.captured_scenes.append(captured)
+    await manager.async_activate(ZONE_ID, captured.key)
+
+    turn_off.clear()
+    await ws_ok(
+        admin,
+        "save_captured_scene",
+        zone_id=ZONE_ID,
+        scene_key=captured.key,
+        name="Edit Saved",
+        excluded_lights=[EXCLUDED_LAMP.entity_id],
+    )
+    assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: EXCLUDED_LAMP.entity_id}]
+
+    turn_off.clear()
+    await ws_ok(
+        admin,
+        "save_captured_scene",
+        zone_id=ZONE_ID,
+        scene_key=captured.key,
+        name="Edit Saved Renamed",
+        excluded_lights=[EXCLUDED_LAMP.entity_id],
+    )
+    assert not turn_off
 
 
 @pytest.mark.usefixtures("zha")

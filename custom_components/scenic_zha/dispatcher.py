@@ -495,6 +495,39 @@ class SceneDispatcher:
             lamp, SERVICE_TURN_ON, data, context, settle_transition=fade_s, settle=True
         )
 
+    async def async_turn_off_lamps(
+        self,
+        lamps: Sequence[Lamp],
+        *,
+        transition: float | None = None,
+        context: Context | None = None,
+    ) -> tuple[list[Lamp], list[Lamp]]:
+        """Switch off `lamps` best-effort via Home Assistant, returning `(ok, failed)`."""
+        if not lamps:
+            return [], []
+
+        def _turn_off_data(lamp: Lamp) -> dict[str, Any]:
+            data: dict[str, Any] = {ATTR_ENTITY_ID: lamp.entity_id}
+            if (
+                transition is not None
+                and lamp.kind is not LampKind.ON_OFF
+                and (
+                    (state := self.hass.states.get(lamp.entity_id)) is None
+                    or state.state != STATE_OFF
+                )
+            ):
+                data[ATTR_TRANSITION] = transition
+            return data
+
+        return await gather_per_lamp(
+            lamps,
+            (
+                self._async_call_light(lamp, SERVICE_TURN_OFF, _turn_off_data(lamp), context)
+                for lamp in lamps
+            ),
+            "Could not switch off %s: %s",
+        )
+
     async def async_recall_static(
         self,
         zone: ZoneConfig,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 import logging
 from typing import TYPE_CHECKING, Any
@@ -183,16 +183,25 @@ class SceneEditor:
         self._manager.custom_smart_scenes[schedule.key] = schedule
         changed = self._offer_on_zones(zone_id, schedule.key, add_to_zone=add_to_zone)
         zone = self._manager.zones.get(zone_id)
+        before_excluded = zone.excluded_lamps_for(schedule.key) if zone is not None else frozenset()
         excluded_changed = (
             self.set_scene_excluded_lamps(zone, schedule.key, excluded_ieees)
             if zone is not None
             else False
         )
+        newly_excluded = (
+            zone.excluded_lamps_for(schedule.key) - before_excluded
+            if zone is not None
+            else frozenset()
+        )
         if changed or excluded_changed:
             self._manager.persist_zones()
         self._manager.library_updated()
         self._manager.lamp_controller.restart_timers()
-        await self._async_refresh_smart_scene(schedule.key)
+        await self._async_refresh_smart_scene(
+            schedule.key,
+            newly_excluded_by_zone={zone_id: newly_excluded} if newly_excluded else None,
+        )
         if not self._manager.is_closed:
             self._manager.sync_smart_timers()
             self._manager.dashboard_state.notify()
@@ -218,7 +227,12 @@ class SceneEditor:
             for other_zone, other_lamps in refreshed
         )
 
-    async def _async_refresh_smart_scene(self, schedule_key: str) -> None:
+    async def _async_refresh_smart_scene(
+        self,
+        schedule_key: str,
+        *,
+        newly_excluded_by_zone: Mapping[str, Collection[str]] | None = None,
+    ) -> None:
         """Refresh zones offering or running a built-in or custom smart scene outermost-first."""
         candidates = {
             zone.zone_id: frozenset(
@@ -237,6 +251,9 @@ class SceneEditor:
             candidates, key=lambda target: len(candidates[target]), reverse=True
         ):
             lamps = candidates[candidate_zone_id]
+            newly_excluded = (
+                newly_excluded_by_zone.get(candidate_zone_id, ()) if newly_excluded_by_zone else ()
+            )
             async with self._manager.zone_lock(candidate_zone_id):
                 if (
                     self._manager.is_closed
@@ -246,13 +263,13 @@ class SceneEditor:
                 rec = self._manager.zone_record(candidate_zone_id)
                 if rec.active_kind is not SceneKind.SMART or rec.active_key != schedule_key:
                     continue
-                if self._is_covered_smart_refresh(
+                if not newly_excluded and self._is_covered_smart_refresh(
                     candidate_zone, lamps, schedule_key, rec.smart_slot_scene, refreshed
                 ):
                     self._manager.smart_runner.stop_zone(candidate_zone_id)
                     continue
                 await self._manager.smart_runner.async_refresh_zone_locked(
-                    candidate_zone, schedule_key
+                    candidate_zone, schedule_key, newly_excluded=newly_excluded
                 )
                 after = self._manager.zone_record(candidate_zone_id)
                 if after.active_kind is SceneKind.SMART and after.active_key == schedule_key:
@@ -330,6 +347,38 @@ class SceneEditor:
             self._manager.retrack_active_zone(zone)
         async_dispatcher_send(self._hass, SIGNAL_LIBRARY_UPDATED)
         self._manager.dashboard_state.notify()
+
+    async def async_save_and_apply_captured_scene(
+        self,
+        zone_id: str,
+        scene: CapturedScene,
+        *,
+        is_new: bool,
+        replaced: bool = False,
+        excluded_ieees: Sequence[str] | None = None,
+        context: Context | None = None,
+    ) -> None:
+        """Save a captured scene and turn off newly excluded lamps if it is currently active."""
+        zone = self._manager.zones[zone_id]
+        before_excluded = zone.excluded_lamps_for(scene.key)
+        self.async_save_captured_scene(
+            zone_id,
+            scene,
+            is_new=is_new,
+            replaced=replaced,
+            excluded_ieees=excluded_ieees,
+        )
+        newly_excluded = zone.excluded_lamps_for(scene.key) - before_excluded
+        if newly_excluded and self._manager.zone_record(zone_id).active_key == scene.key:
+            async with self._manager.zone_lock(zone_id):
+                if (
+                    not self._manager.is_closed
+                    and (current_zone := self._manager.zones.get(zone_id)) is not None
+                    and self._manager.zone_record(zone_id).active_key == scene.key
+                ):
+                    await self._manager.async_turn_off_ieees_locked(
+                        current_zone, newly_excluded, context=context
+                    )
 
     async def async_delete_captured_scene(
         self,
@@ -483,6 +532,7 @@ class SceneEditor:
         *,
         only_if_active: bool,
         previous_brightness: float | None = None,
+        newly_excluded: Collection[str] = (),
         context: Context | None,
     ) -> None:
         """Apply updated settings or custom definition to `zone` under its lock."""
@@ -490,9 +540,16 @@ class SceneEditor:
         is_active = record.active_key == effect.key and record.active_kind is SceneKind.EFFECT
         if only_if_active and not is_active:
             return
-        zone_lamps = self._manager.scene_included_lamps(
-            zone, self._manager.zone_lamps(zone), effect.key
-        )
+        all_lamps = self._manager.zone_lamps(zone)
+        zone_lamps = self._manager.scene_included_lamps(zone, all_lamps, effect.key)
+        if is_active and newly_excluded:
+            to_off = [lamp for lamp in all_lamps if lamp.ieee in newly_excluded]
+            if to_off:
+                await self._manager.async_turn_off_lamps_locked(
+                    zone, to_off, context=context, skip_own_effect_clear=True
+                )
+            if self._manager.is_closed:
+                return
         if is_active:
             on_lamps = [
                 lamp
@@ -525,9 +582,10 @@ class SceneEditor:
             effect.key,
             brightness=apply_brightness,
             context=context,
-            lamps=zone_lamps,
+            lamps=all_lamps,
             only=only,
             groupcast=use_groupcast,
+            turn_off_excluded=not is_active,
         )
 
     @callback
@@ -586,6 +644,7 @@ class SceneEditor:
         *,
         apply: bool,
         only_if_active: bool,
+        newly_excluded: Collection[str] = (),
         context: Context | None,
     ) -> None:
         """Persist, clear caches, notify, and optionally reapply after a zone built-in edit."""
@@ -595,7 +654,7 @@ class SceneEditor:
             before_standards,
             persist=True,
             refresh_smart=lambda: self._manager.smart_runner.async_refresh_zone_locked(
-                zone, scene_key
+                zone, scene_key, newly_excluded=newly_excluded
             ),
         )
         if apply and attr == "effects" and not self._manager.is_closed:
@@ -605,6 +664,7 @@ class SceneEditor:
                 self._manager.zone_effect(zone, BUILTIN_EFFECT_SCENES[scene_key]),
                 only_if_active=only_if_active,
                 previous_brightness=before_effect.brightness if before_effect is not None else None,
+                newly_excluded=newly_excluded,
                 context=context,
             )
 
@@ -645,7 +705,9 @@ class SceneEditor:
                 settings_map.pop(scene_key, None)
             else:
                 settings_map[scene_key] = settings
+            before_excluded = zone.excluded_lamps_for(scene_key)
             excluded_changed = self.set_scene_excluded_lamps(zone, scene_key, excluded_ieees)
+            newly_excluded = zone.excluded_lamps_for(scene_key) - before_excluded
             await self._async_finish_zone_builtin_locked(
                 zone,
                 attr,
@@ -654,6 +716,7 @@ class SceneEditor:
                 before_effects,
                 apply=apply,
                 only_if_active=False,
+                newly_excluded=newly_excluded,
                 context=context,
             )
             if (
@@ -751,6 +814,7 @@ class SceneEditor:
         previous_brightness: Callable[[str], float | None],
         *,
         apply_zone_id: str | None = None,
+        newly_excluded_by_zone: Mapping[str, Collection[str]] | None = None,
         context: Context | None = None,
     ) -> None:
         """Refresh active effect rooms outermost-first; re-raise only for `apply_zone_id`."""
@@ -761,7 +825,12 @@ class SceneEditor:
                 continue
             target_ieees = running[target_zone_id]
             target_sig = self._effect_refresh_sig(resolve_effect(zone))
-            if self._is_covered_effect_refresh(target_ieees, target_sig, refreshed):
+            newly_excluded = (
+                newly_excluded_by_zone.get(target_zone_id, ()) if newly_excluded_by_zone else ()
+            )
+            if not newly_excluded and self._is_covered_effect_refresh(
+                target_ieees, target_sig, refreshed
+            ):
                 refreshed_zones.add(target_zone_id)
                 continue
             applied_sig = await self._async_refresh_one_effect_zone(
@@ -770,6 +839,7 @@ class SceneEditor:
                 previous_brightness(target_zone_id),
                 only_if_active=True,
                 reraise=target_zone_id == apply_zone_id,
+                newly_excluded=newly_excluded,
                 context=context,
             )
             if applied_sig is not None:
@@ -782,6 +852,9 @@ class SceneEditor:
                 previous_brightness(apply_zone_id),
                 only_if_active=False,
                 reraise=True,
+                newly_excluded=(
+                    newly_excluded_by_zone.get(apply_zone_id, ()) if newly_excluded_by_zone else ()
+                ),
                 context=context,
             )
 
@@ -793,6 +866,7 @@ class SceneEditor:
         *,
         only_if_active: bool,
         reraise: bool,
+        newly_excluded: Collection[str] = (),
         context: Context | None,
     ) -> tuple[Any, ...] | None:
         """Refresh a single effect zone under its lock; return the applied signature or None."""
@@ -806,6 +880,7 @@ class SceneEditor:
                     effect,
                     only_if_active=only_if_active,
                     previous_brightness=prev_brightness,
+                    newly_excluded=newly_excluded,
                     context=context,
                 )
             except HomeAssistantError as err:
@@ -1010,10 +1085,16 @@ class SceneEditor:
         self._manager.effects[effect.key] = effect
         changed = self._offer_on_zones(zone_id, effect.key, add_to_zone=add_to_zone)
         zone = self._manager.zones.get(zone_id)
+        before_excluded = zone.excluded_lamps_for(effect.key) if zone is not None else frozenset()
         excluded_changed = (
             self.set_scene_excluded_lamps(zone, effect.key, excluded_ieees)
             if zone is not None
             else False
+        )
+        newly_excluded = (
+            zone.excluded_lamps_for(effect.key) - before_excluded
+            if zone is not None
+            else frozenset()
         )
         if changed or excluded_changed:
             self._manager.persist_zones()
@@ -1030,6 +1111,7 @@ class SceneEditor:
             running,
             lambda _zone: effect,
             lambda _zid: previous_effect.brightness,
+            newly_excluded_by_zone={zone_id: newly_excluded} if newly_excluded else None,
             context=context,
         )
 

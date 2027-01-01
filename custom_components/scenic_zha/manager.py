@@ -1201,6 +1201,7 @@ class ScenicZhaManager:
         lamps: list[Lamp] | None = None,
         only: Sequence[Lamp] | None = None,
         groupcast: bool = True,
+        turn_off_excluded: bool = True,
     ) -> ActivationOutcome:
         """Start a scene on a zone; the caller must hold `self._locks[zone_id]`."""
         return await self._activation.async_activate_locked(
@@ -1219,6 +1220,42 @@ class ScenicZhaManager:
             lamps=lamps,
             only=only,
             groupcast=groupcast,
+            turn_off_excluded=turn_off_excluded,
+        )
+
+    async def async_turn_off_lamps_locked(
+        self,
+        zone: ZoneConfig,
+        lamps: Sequence[Lamp],
+        *,
+        transition: float | None = None,
+        context: Context | None = None,
+        skip_unresponsive: bool = True,
+        record_stopped_effects: bool = False,
+        skip_own_effect_clear: bool = False,
+    ) -> list[Lamp]:
+        """Switch off `lamps` in `zone` under the zone lock and clear their per-lamp state."""
+        return await self._activation.async_turn_off_lamps_locked(
+            zone,
+            lamps,
+            transition=transition,
+            context=context,
+            skip_unresponsive=skip_unresponsive,
+            record_stopped_effects=record_stopped_effects,
+            skip_own_effect_clear=skip_own_effect_clear,
+        )
+
+    async def async_turn_off_ieees_locked(
+        self,
+        zone: ZoneConfig,
+        ieees: Collection[str],
+        *,
+        context: Context | None = None,
+        skip_own_effect_clear: bool = False,
+    ) -> list[Lamp]:
+        """Resolve available `ieees` in `zone` and switch them off under the zone lock."""
+        return await self._activation.async_turn_off_ieees_locked(
+            zone, ieees, context=context, skip_own_effect_clear=skip_own_effect_clear
         )
 
     @callback

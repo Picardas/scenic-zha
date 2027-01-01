@@ -2313,14 +2313,14 @@ async def test_excluded_lights_ws_round_trip_and_validation(
     assert updated_scenes[cap_key]["excluded_lights"] == ["light.lamp_02"]
 
 
-async def test_preview_excluded_lights_skips_and_restores_on_toggle(
+async def test_preview_excluded_lights_turns_off_and_restores_on_exit(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     lamps: list[Lamp],
     transport: FakeTransport,
     direct_ws_clients: dict[str, Any],
 ) -> None:
-    """Preview skips excluded lamps, restores newly excluded lamps, and exits cleanly."""
+    """Preview turns off lit excluded lamps, skips already-off ones, and restores on exit."""
     admin = direct_ws_clients["admin"]
     manager = loaded.runtime_data
     turn_on = async_mock_service(hass, LIGHT_DOMAIN, SERVICE_TURN_ON)
@@ -2329,7 +2329,7 @@ async def test_preview_excluded_lights_skips_and_restores_on_toggle(
         hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 120})
     hass.states.async_set("light.lamp_02", STATE_OFF)
 
-    # Initial palette preview excludes lamp 2 (stays untouched / off).
+    # Initial palette preview excludes already-off lamp 2 (left untouched).
     await _ok(
         admin,
         "preview_palette",
@@ -2337,15 +2337,17 @@ async def test_preview_excluded_lights_skips_and_restores_on_toggle(
         colors=COLORS_TWO,
         excluded_lights=["light.lamp_02"],
     )
-    assert "light.lamp_02" not in {call.data[ATTR_ENTITY_ID] for call in turn_on}
+    assert "light.lamp_02" not in {call.data[ATTR_ENTITY_ID] for call in (*turn_on, *turn_off)}
     assert manager._previews.snapshots[ZONE_ID].previewed_ieees == {
         lamp(1).ieee,
         lamp(3).ieee,
         lamp(4).ieee,
     }
+    assert manager._previews.snapshots[ZONE_ID].off_previewed_ieees == frozenset()
 
-    # Toggle lamp 3 from included to excluded mid-preview: lamp 3 is restored immediately.
+    # Toggle lit lamp 3 from included to excluded mid-preview: lamp 3 turns off immediately.
     turn_on.clear()
+    turn_off.clear()
     await _ok(
         admin,
         "preview_palette",
@@ -2353,14 +2355,17 @@ async def test_preview_excluded_lights_skips_and_restores_on_toggle(
         colors=COLORS_TWO,
         excluded_lights=["light.lamp_02", "light.lamp_03"],
     )
-    assert "light.lamp_03" in {call.data[ATTR_ENTITY_ID] for call in turn_on}
+    assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: "light.lamp_03"}]
     assert manager._previews.snapshots[ZONE_ID].previewed_ieees == {
         lamp(1).ieee,
+        lamp(3).ieee,
         lamp(4).ieee,
     }
+    assert manager._previews.snapshots[ZONE_ID].off_previewed_ieees == {lamp(3).ieee}
 
-    # Effect preview with exclusion unicasts and does not touch excluded lamps.
+    # Effect preview with the same exclusions does not re-send turn_off and unicasts effects.
     transport.clear()
+    turn_off.clear()
     await _ok(
         admin,
         "preview_effect",
@@ -2371,14 +2376,34 @@ async def test_preview_excluded_lights_skips_and_restores_on_toggle(
         kelvin=2200,
         excluded_lights=["light.lamp_02", "light.lamp_03"],
     )
+    assert not turn_off
     assert not transport.signify_group_commands
     effect_ieees = {ieee for ieee, _, _, _ in transport.signify_commands}
     assert lamp(2).ieee not in effect_ieees
     assert lamp(3).ieee not in effect_ieees
 
-    # Ending preview only restores lamps still in previewed_ieees (never lamp 2 or 3).
+    # Ending preview restores lamp 1, lamp 3 (back on), and lamp 4, never untouched lamp 2.
     turn_on.clear()
     turn_off.clear()
     await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
     restored = {call.data[ATTR_ENTITY_ID] for call in (*turn_on, *turn_off)}
-    assert restored == {"light.lamp_01", "light.lamp_04"}
+    assert restored == {"light.lamp_01", "light.lamp_03", "light.lamp_04"}
+
+    # Initial preview when an excluded lamp starts ON turns it OFF immediately and restores ON.
+    for item in lamps:
+        hass.states.async_set(item.entity_id, STATE_ON, {ATTR_BRIGHTNESS: 120})
+    turn_on.clear()
+    turn_off.clear()
+    await _ok(
+        admin,
+        "preview_palette",
+        zone_id=ZONE_ID,
+        colors=COLORS_TWO,
+        excluded_lights=["light.lamp_02"],
+    )
+    assert [call.data for call in turn_off] == [{ATTR_ENTITY_ID: "light.lamp_02"}]
+    assert manager._previews.snapshots[ZONE_ID].off_previewed_ieees == {lamp(2).ieee}
+    turn_on.clear()
+    turn_off.clear()
+    await _ok(admin, "end_preview", zone_id=ZONE_ID, restore=True)
+    assert "light.lamp_02" in {call.data[ATTR_ENTITY_ID] for call in turn_on}
