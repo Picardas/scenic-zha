@@ -234,6 +234,67 @@ async def test_started_lamps_are_shown_on_at_the_scene_level() -> None:
     )
 
 
+async def test_lamps_that_should_be_on_after_a_groupcast() -> None:
+    transport, _, engine = make_engine()
+    transport.answers[lamp(2).ieee] = [None]
+    await engine.async_start(
+        ZONE, palette(), [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)], speed=0.5
+    )
+
+    transport.answers[lamp(2).ieee] = [None]
+    await engine.async_start(
+        ZONE, palette(), [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)], speed=0.5, dynamic=False
+    )
+    transport.answers[lamp(2).ieee] = [None]
+    await engine.async_start(
+        ZONE,
+        palette(),
+        [(lamp(1), CONTENT_A), (lamp(2), CONTENT_B)],
+        speed=0.5,
+        brightness=100,
+        dynamic=False,
+    )
+
+    transport.answers[lamp(4).ieee] = [STATUS_INSUFFICIENT_SPACE] * 3
+    contents = [
+        (lamp(1), WHITE),
+        (lamp(2), OFF),
+        (OTHER, WHITE),
+        (lamp(4), WHITE),
+        (RELAY, WHITE),
+    ]
+    await engine.async_recall(ZONE, 0x20, contents, Setter(transport))
+    await engine.async_recall(ZONE, 0x20, contents, Setter(transport))
+    await engine.async_recall(ZONE, 0x20, contents, Setter(transport), brightness=100)
+
+    # First recall stores scene 0x21 on OTHER (already set); second sends Recall + Move to Level.
+    await engine.async_recall(ZONE, 0x21, [(OTHER, WHITE)], Setter(transport))
+    await engine.async_recall(ZONE, 0x21, [(OTHER, WHITE)], Setter(transport), brightness=100)
+    await engine.async_start_effect(
+        ZONE,
+        [(lamp(1), b"\x01"), (lamp(2), b"\x01")],
+        {lamp(1).ieee: 150, lamp(2).ieee: 150},
+    )
+
+    assert transport.expected_on == [
+        # dynamic start: not the lamp that could not store the scene
+        [lamp(1)],
+        # static palette ZCL recall and Hue recall: not the lamp that failed store
+        [lamp(1)],
+        [lamp(1)],
+        # recall: not the lamp that could not store, is off, is on/off, or was just set to store
+        [lamp(1)],
+        # the other lamp only gets the recall now
+        [lamp(1), OTHER],
+        # Hue recall groupcast: not the other lamp, which gets unicasts
+        [lamp(1)],
+        # non-Hue recall with brightness: Recall Scene gets OTHER; follow-up Move to Level does not
+        [OTHER],
+        # Hue effect groupcast
+        [lamp(1), lamp(2)],
+    ]
+
+
 async def test_gradient_content_store_cache_and_rewrite() -> None:
     transport, cache, engine = make_engine()
     failed = await engine.async_start(

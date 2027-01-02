@@ -248,6 +248,118 @@ async def test_group_command_retry_and_errors(
     assert group.request.await_args_list == [frame] * expected_calls
 
 
+# a lamp's answer to a read of whether it is on
+ANSWER_ON, _ = foundation.ReadAttributesResponse.deserialize(bytes.fromhex("0000001001"))
+ANSWER_OFF, _ = foundation.ReadAttributesResponse.deserialize(bytes.fromhex("0000001000"))
+
+
+@pytest.fixture
+def unconfirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let every groupcast take longer than one that the network confirms."""
+    monkeypatch.setattr(zigbee, "GROUPCAST_CONFIRM_TIME", 0)
+
+
+@pytest.fixture
+def group_lamps(hass: HomeAssistant, group: MagicMock) -> list[MagicMock]:
+    """Return the on/off clusters of lamps 1 and 2 of the group: shown on and shown off."""
+    clusters = [MagicMock(), MagicMock()]
+    for cluster, shown_on in zip(clusters, (True, False), strict=True):
+        cluster.get.return_value = shown_on
+        cluster.read_attributes_raw = AsyncMock(return_value=ANSWER_ON if shown_on else ANSWER_OFF)
+    zigbee.get_zha_gateway_proxy(hass).gateway.devices = {
+        EUI64.convert(lamp(n).ieee): MagicMock(
+            device=MagicMock(
+                endpoints={lamp(n).endpoint_id: MagicMock(in_clusters={CLUSTER_ON_OFF: cluster})}
+            )
+        )
+        for n, cluster in enumerate(clusters, 1)
+    }
+    return clusters
+
+
+async def _recall(hass: HomeAssistant) -> None:
+    """Groupcast a Recall Scene after which lamps 1 and 2 should be on."""
+    await ZhaSceneTransport(hass).async_group_command(
+        GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a", expect_on=[lamp(1), lamp(2)]
+    )
+
+
+async def test_confirmed_group_command_reads_no_lamp(
+    hass: HomeAssistant, group: MagicMock, group_lamps: list[MagicMock]
+) -> None:
+    await _recall(hass)
+
+    group.request.assert_awaited_once()
+    for cluster in group_lamps:
+        cluster.read_attributes_raw.assert_not_called()
+
+
+@pytest.mark.usefixtures("unconfirmed")
+async def test_group_command_sent_again_while_a_lamp_is_off(
+    hass: HomeAssistant, group: MagicMock, group_lamps: list[MagicMock]
+) -> None:
+    was_on, was_off = group_lamps
+    was_off.read_attributes_raw.side_effect = [ANSWER_OFF, ANSWER_ON]
+
+    await _recall(hass)
+
+    frame = call(0x0104, CLUSTER_SCENES, 0x2A, bytes.fromhex("112a0592dd0a"))
+    assert group.request.await_args_list == [frame, frame]
+    assert was_off.read_attributes_raw.await_count == 2
+    # a lamp that was on already does not tell whether the command arrived
+    was_on.read_attributes_raw.assert_not_called()
+
+
+@pytest.mark.usefixtures("unconfirmed")
+async def test_group_command_sent_again_a_few_times_only(
+    hass: HomeAssistant, group: MagicMock, group_lamps: list[MagicMock]
+) -> None:
+    await _recall(hass)
+    assert group.request.await_count == SEND_RETRIES + 1
+
+
+@pytest.mark.usefixtures("unconfirmed")
+@pytest.mark.parametrize("error", [TimeoutError, DeliveryError("no route")])
+async def test_group_command_with_a_lamp_that_does_not_answer(
+    hass: HomeAssistant, group: MagicMock, group_lamps: list[MagicMock], error: Exception
+) -> None:
+    group_lamps[1].read_attributes_raw.side_effect = error
+    await _recall(hass)
+    group.request.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("unconfirmed")
+async def test_group_command_skips_missing_expected_lamps(
+    hass: HomeAssistant, group: MagicMock, group_lamps: list[MagicMock]
+) -> None:
+    was_on, was_off = group_lamps
+    was_off.read_attributes_raw.side_effect = [ANSWER_OFF, ANSWER_ON]
+
+    await ZhaSceneTransport(hass).async_group_command(
+        GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a", expect_on=[lamp(3), lamp(2)]
+    )
+    assert group.request.await_count == 2
+    was_on.read_attributes_raw.assert_not_called()
+
+    group.request.reset_mock()
+    await ZhaSceneTransport(hass).async_group_command(
+        GROUP, CLUSTER_SCENES, CMD_RECALL_SCENE, b"\x92\xdd\x0a", expect_on=[lamp(3)]
+    )
+    group.request.assert_awaited_once()
+
+
+@pytest.mark.usefixtures("unconfirmed")
+async def test_start_dynamic_sent_again(
+    hass: HomeAssistant, group: MagicMock, group_lamps: list[MagicMock]
+) -> None:
+    group_lamps[1].read_attributes_raw.side_effect = [ANSWER_OFF, ANSWER_ON]
+
+    await ZhaSceneTransport(hass).async_start_dynamic(GROUP, b"\x01\x02", expect_on=[lamp(2)])
+
+    frame = call(0x0104, CLUSTER_SCENES, 0x2A, bytes.fromhex("150b102a000102"))
+    assert group.request.await_args_list == [frame, frame]
+
+
 async def test_ping_reads_on_off_and_translates_errors(endpoint: MagicMock) -> None:
     """async_ping reads on_off uncached with zero retries and translates zigpy errors."""
     on_off = MagicMock()

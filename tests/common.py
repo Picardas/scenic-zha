@@ -467,6 +467,8 @@ class FakeTransport:
         # manufacturer specific (Signify) unicasts
         self.signify_requests: list[tuple[str, int, bytes]] = []
         self.groupcasts: list[tuple[int, bytes]] = []
+        # lamps that should be on after each Recall Scene, effect, or Signify scene groupcast
+        self.expected_on: list[list[Lamp]] = []
         # Signify scene commands sent to one lamp
         self.unicasts: list[tuple[str, bytes]] = []
         # other commands sent without waiting for a response: (ieee or group, cluster, command,
@@ -534,8 +536,12 @@ class FakeTransport:
         if lamp.ieee in self.unreachable:
             raise TransportError("no response")
 
-    async def async_start_dynamic(self, group_id: int, payload: bytes) -> None:
+    async def async_start_dynamic(
+        self, group_id: int, payload: bytes, *, expect_on: Sequence[Lamp] = ()
+    ) -> None:
         """Record a groupcast."""
+        if expect_on:
+            self.expected_on.append(list(expect_on))
         self.groupcasts.append((group_id, payload))
 
     async def async_start_dynamic_lamp(self, lamp: Lamp, payload: bytes) -> None:
@@ -570,8 +576,11 @@ class FakeTransport:
         payload: bytes,
         *,
         manufacturer: int | None = None,
+        expect_on: Sequence[Lamp] = (),
     ) -> None:
         """Record a groupcast command."""
+        if expect_on:
+            self.expected_on.append(list(expect_on))
         if manufacturer is None:
             self.group_commands.append((group_id, cluster_id, command_id, payload))
         else:
@@ -631,6 +640,7 @@ class FakeTransport:
         self.requests.clear()
         self.signify_requests.clear()
         self.groupcasts.clear()
+        self.expected_on.clear()
         self.unicasts.clear()
         self.commands.clear()
         self.group_commands.clear()
