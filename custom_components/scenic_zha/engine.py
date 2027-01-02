@@ -110,11 +110,14 @@ class SceneTransport(Protocol):
         :raises TransportError: The lamp did not answer or did not report the bitmap.
         """
 
-    async def async_start_dynamic(self, group_id: int, payload: bytes) -> None:
+    async def async_start_dynamic(
+        self, group_id: int, payload: bytes, *, expect_on: Sequence[Lamp] = ()
+    ) -> None:
         """
         Groupcast the Signify scene command to a Zigbee group.
 
         :param payload: From `dynamic_palette_payload` or `hue_recall_payload`.
+        :param expect_on: See `async_group_command`.
         :raises TransportError: The frame could not be sent.
         """
 
@@ -150,11 +153,14 @@ class SceneTransport(Protocol):
         payload: bytes,
         *,
         manufacturer: int | None = None,
+        expect_on: Sequence[Lamp] = (),
     ) -> None:
         """
         Groupcast a cluster command to a Zigbee group.
 
         :param manufacturer: Manufacturer code of a manufacturer specific command.
+        :param expect_on: Lamps that are on once they received the command. When the network does
+            not confirm the groupcast and one of them is still off, it is sent again.
         :raises TransportError: The frame could not be sent.
         """
 
@@ -704,6 +710,7 @@ class SceneEngine:
                 # a lamp without the scene would start an empty or stale slot
                 lamps = [lamp for lamp in lamps if lamp not in failed]
             fade_s = (SCENE_TRANSITION if transition is None else transition) / 10
+            expect_on = [lamp for lamp in lamps if lamp not in failed]
             with self._transport.guard_transition(lamps, transition=fade_s):
                 if dynamic:
                     send_failed = await self._async_start_dynamic(
@@ -715,6 +722,7 @@ class SceneEngine:
                         brightness=brightness,
                         transition=transition,
                         groupcast=groupcast,
+                        expect_on=expect_on,
                     )
                 elif brightness is not None or (
                     transition is not None and any(lamp.zll for lamp in lamps)
@@ -722,7 +730,9 @@ class SceneEngine:
                     payload = hue_recall_payload(
                         SCENE_GROUP, scene_id, brightness=brightness, transition=transition
                     )
-                    send_failed = await self._async_send(zone, lamps, payload, groupcast=groupcast)
+                    send_failed = await self._async_send(
+                        zone, lamps, payload, groupcast=groupcast, expect_on=expect_on
+                    )
                 else:
                     payload = recall_scene_payload(SCENE_GROUP, scene_id, transition=transition)
                     send_failed = await self._async_send(
@@ -731,6 +741,7 @@ class SceneEngine:
                         payload,
                         command=(CLUSTER_SCENES, CMD_RECALL_SCENE),
                         groupcast=groupcast,
+                        expect_on=expect_on,
                     )
                 for lamp in send_failed:
                     if lamp not in failed:
@@ -845,6 +856,7 @@ class SceneEngine:
                     scene_id,
                     dimmable,
                     {lamp.ieee for lamp, _ in missing},
+                    already_set={lamp.ieee for lamp, _ in to_store},
                     unicast=unicast,
                     brightness=brightness,
                     lamp_brightness=lamp_brightness,
@@ -886,6 +898,7 @@ class SceneEngine:
         dimmable: Sequence[tuple[Lamp, StaticSceneContent]],
         skipped: set[str],
         *,
+        already_set: Collection[str] = (),
         unicast: bool,
         brightness: int | None,
         lamp_brightness: Mapping[str, int] | None,
@@ -914,6 +927,9 @@ class SceneEngine:
 
         if all(lamp.ieee in skipped for lamp, _ in dimmable):
             return []
+        # lamps that were just set to the scene are on without the recall
+        excluded = skipped | set(already_set)
+        expect_on = [lamp for lamp, content in dimmable if content.on and lamp.ieee not in excluded]
         # a lamp without the scene would recall an empty or stale slot
         reached_all = [lamp for lamp, _ in dimmable if not (unicast and lamp.ieee in skipped)]
         distinct_levels = {_level_for(lamp, brightness, lamp_brightness) for lamp in reached_all}
@@ -960,7 +976,13 @@ class SceneEngine:
                     brightness=shared_brightness,
                     transition=transition,
                 )
-                failed_hue = await self._async_send(zone, hue, payload, groupcast=not force_unicast)
+                failed_hue = await self._async_send(
+                    zone,
+                    hue,
+                    payload,
+                    groupcast=not force_unicast,
+                    expect_on=[lamp for lamp in expect_on if lamp.ieee in hue_ieees],
+                )
             failed_ieees = {lamp.ieee for lamp in failed_hue}
             failed_entries = [
                 (lamp, content) for lamp, content in dimmable if lamp.ieee in failed_ieees
@@ -981,6 +1003,7 @@ class SceneEngine:
             payload,
             command=(CLUSTER_SCENES, CMD_RECALL_SCENE),
             groupcast=not force_unicast,
+            expect_on=expect_on,
         )
         failed_ieees = {lamp.ieee for lamp in failed_recall}
         if shared_brightness is not None:
@@ -1036,6 +1059,7 @@ class SceneEngine:
                         CMD_HUE_EFFECT,
                         payloads[0][1],
                         manufacturer=MANUFACTURER_SIGNIFY,
+                        expect_on=lamps,
                     )
                     failed: list[Lamp] = []
                 else:
@@ -1282,6 +1306,7 @@ class SceneEngine:
         brightness: int | None,
         transition: int | None,
         groupcast: bool,
+        expect_on: Sequence[Lamp] = (),
     ) -> list[Lamp]:
         """Send the dynamic palette command, boosting Gamut C colours for custom palettes."""
         base_colors = [color.xy for color in palette.colors]
@@ -1301,7 +1326,9 @@ class SceneEngine:
         if rich_colors != base_colors and any(lamp.wide_gamut for lamp in lamps):
             rich_payload = build(rich_colors)
             if all(lamp.wide_gamut for lamp in lamps):
-                return await self._async_send(zone, lamps, rich_payload, groupcast=groupcast)
+                return await self._async_send(
+                    zone, lamps, rich_payload, groupcast=groupcast, expect_on=expect_on
+                )
             base_payload = build(base_colors)
             return await self._async_each_lamp(
                 lamps,
@@ -1309,7 +1336,9 @@ class SceneEngine:
                     lamp, rich_payload if lamp.wide_gamut else base_payload
                 ),
             )
-        return await self._async_send(zone, lamps, build(base_colors), groupcast=groupcast)
+        return await self._async_send(
+            zone, lamps, build(base_colors), groupcast=groupcast, expect_on=expect_on
+        )
 
     async def _async_send(
         self,
@@ -1319,6 +1348,7 @@ class SceneEngine:
         *,
         command: tuple[int, int] | None = None,
         groupcast: bool = True,
+        expect_on: Sequence[Lamp] = (),
     ) -> list[Lamp]:
         """
         Groupcast a command to the zone's group, or unicast it to each lamp.
@@ -1332,10 +1362,12 @@ class SceneEngine:
             return []
         if zone.group_id is not None and groupcast:
             if command is None:
-                await self._transport.async_start_dynamic(zone.group_id, payload)
+                await self._transport.async_start_dynamic(
+                    zone.group_id, payload, expect_on=expect_on
+                )
             else:
                 await self._transport.async_group_command(
-                    zone.group_id, command[0], command[1], payload
+                    zone.group_id, command[0], command[1], payload, expect_on=expect_on
                 )
             return []
         if command is None:

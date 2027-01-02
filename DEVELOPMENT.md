@@ -303,6 +303,10 @@ once. The cache clears on ZHA rejoin/removal (and per-group on leave); `async_re
 - **Raw frames via ZHA's zigpy application.** Signify's dynamic (`0x00`) and gradient (`0x02`) commands reuse
   Add Scene / Remove Scene ids, so frames are built in `protocol.py` and sent raw through the zigpy endpoint
   (unicasts) or group (groupcast) with retry on send failure.
+- **Unconfirmed groupcasts are checked.** Lamps do not answer a groupcast; the radio only hears other
+  devices repeat it. When a groupcast takes at least `GROUPCAST_CONFIRM_TIME` (1 s) to send instead of a
+  fraction of one, one lamp expected to be on is read once (`OnOff.on_off`, `retries=0`), and the command
+  is sent again (up to `SEND_RETRIES` times) while that lamp stays off.
 - **No polling (except ZLL long fades).** Tracking is event-driven, and newly started lamps show on at their
   scene level immediately since lamps can report up to 15 min late. For transitions ≥ 30 s on ZLL dimmable
   lamps, `FadePoller` (`tracker.py`) reads `LevelControl.current_level` sequentially (`retries=0`, at `+2 s`,
